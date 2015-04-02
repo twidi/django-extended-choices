@@ -1,4 +1,10 @@
-class Choices:
+from __future__ import unicode_literals
+
+from builtins import str
+from builtins import object
+
+
+class Choices(object):
     """
     Helper class for choices fields in Django.
 
@@ -94,10 +100,10 @@ class Choices:
             const, value, string = choice
             if hasattr(self, const):
                 raise ValueError(u"You cannot declare two constants "
-                                  "with the same name! %s " % unicode(choice))
+                                  "with the same name! %s " % str(choice))
             if value in self.CHOICES_DICT:
                 raise ValueError(u"You cannot declare two constants "
-                                  "with the same value! %s " % unicode(choice))
+                                  "with the same value! %s " % str(choice))
             setattr(self, const, value)
             CHOICES.append((value, string))
             self.CHOICES_DICT[value] = string

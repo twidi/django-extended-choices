@@ -1,3 +1,7 @@
+#!/usr/bin/env python
+
+# from __future__ import unicode_literals
+
 from os.path import abspath, dirname, join
 from setuptools import setup, find_packages
 
@@ -21,15 +25,21 @@ setup(
     url="https://github.com/twidi/django-extended-choices",
     author='Stephane "Twidi" Angel',
     author_email="s.angel@twidi.com",
+    install_requires=['future'],
     packages=find_packages(),
     include_package_data=True,
     classifiers=[
         "Development Status :: 4 - Beta",
+        "Framework :: Django",
         "Operating System :: OS Independent",
-        "License :: OSI Approved :: GNU General Public License (GPL)",
         "Intended Audience :: Developers",
-        "Programming Language :: Python :: 2.5",
+        "License :: OSI Approved :: GNU General Public License (GPL)",
+        "Programming Language :: Python",
+        "Programming Language :: Python :: 2",
         "Programming Language :: Python :: 2.6",
         "Programming Language :: Python :: 2.7"
+        "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3.3",
+        "Programming Language :: Python :: 3.4",
     ]
 )

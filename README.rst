@@ -174,6 +174,12 @@ To run tests from the code source, create a virtualenv or activate one, install 
     python -m extended_choices.tests
 
 
+---------
+Python 3?
+---------
+
+Of course: 3.3 & 3.4 in addition to 2.6 & 2.7
+
 ------
 Author
 ------

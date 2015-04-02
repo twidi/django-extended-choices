@@ -1,5 +1,7 @@
 #!/usr/bin/env python
 
+from __future__ import unicode_literals
+
 import sys
 if sys.version_info >= (2, 7):
     import unittest
@@ -80,7 +82,7 @@ class ChoicesTests(unittest.TestCase):
         })
 
     def test__contains__(self):
-        self.failUnless(MY_CHOICES.ONE in MY_CHOICES)
+        self.assertTrue(MY_CHOICES.ONE in MY_CHOICES)
 
     def test__iter__(self):
         self.assertEqual([k for k, v in MY_CHOICES], [1, 2, 3])
