@@ -18,9 +18,9 @@ You can install directly via pip (since version ``0.3``)::
 
 Or from the Github_ repository (``master`` branch by default)::
 
-    $ git clone git://github.com/twidi/django-extended-choices.git
+    $ git clone https://github.com/twidi/django-extended-choices.git
     $ cd django-extended-choices
-    $ sudo python setup.py install
+    $ pip install .
 
 Usage
 -----
@@ -487,18 +487,20 @@ Available under the BSD_ License. See the ``LICENSE`` file included
 Python/Django versions support
 ------------------------------
 
+We support the Django versions that are `officially supported by Django`_, each with the
+Python versions that Django supports for it:
 
 +----------------+-------------------------------------------------+
 | Django version | Python versions                                 |
 +----------------+-------------------------------------------------+
-| 1.8, 1.9, 1.10 | 2.7, 3.4, 3.5                                   |
+| 5.2 (LTS)      | 3.10, 3.11, 3.12, 3.13, 3.14                    |
 +----------------+-------------------------------------------------+
-| 1.11           | 2.7, 3.4, 3.5, 3.6                              |
+| 6.0            | 3.12, 3.13, 3.14                                |
 +----------------+-------------------------------------------------+
-| 2.0            | 3.4, 3.5, 3.6, 3.7                              |
+| 6.1            | 3.12, 3.13, 3.14, 3.15                          |
 +----------------+-------------------------------------------------+
-| 2.1, 2.2       | 3.5, 3.6, 3.7                                   |
-+----------------+-------------------------------------------------+
+
+For older versions of Django or Python, use the version ``1.3.3`` of this library.
 
 
 Tests
@@ -513,8 +515,6 @@ We also provides some quick doctests in the code documentation. To execute them:
 
     python -m extended_choices
 
-
-Note: the doctests will work only in python version not display `u` prefix for strings.
 
 
 Source code
@@ -535,8 +535,8 @@ Don't forget to run the tests ;)
 
 Feel free to propose a pull request on Github_!
 
-A few minutes after your pull request, tests will be executed on TravisCi_ for all the versions
-of python and Django we support.
+A few minutes after your pull request, tests will be executed on `GitHub Actions`_ for all the
+versions of python and Django we support.
 
 
 Documentation
@@ -559,16 +559,17 @@ Written by Stephane "Twidi" Angel <s.angel@twidi.com> (http://twidi.com), origin
 .. _choices: http://docs.djangoproject.com/en/1.5/ref/models/fields/#choices
 .. _Django: http://www.djangoproject.com/
 .. _Github: https://github.com/twidi/django-extended-choices
-.. _TravisCi: https://travis-ci.org/twidi/django-extended-choices/pull_requests
+.. _GitHub Actions: https://github.com/twidi/django-extended-choices/actions/workflows/tests.yml
+.. _officially supported by Django: https://www.djangoproject.com/download/#supported-versions
 .. _ReadTheDoc: http://django-extended-choices.readthedocs.org
 .. _BSD: http://opensource.org/licenses/BSD-3-Clause
 
 .. |PyPI Version| image:: https://img.shields.io/pypi/v/django-extended-choices.png
    :target: https://pypi.python.org/pypi/django-extended-choices
    :alt: PyPI Version
-.. |Build Status| image:: https://travis-ci.org/twidi/django-extended-choices.png
-   :target: https://travis-ci.org/twidi/django-extended-choices
-   :alt: Build Status on Travis CI
+.. |Build Status| image:: https://github.com/twidi/django-extended-choices/actions/workflows/tests.yml/badge.svg
+   :target: https://github.com/twidi/django-extended-choices/actions/workflows/tests.yml
+   :alt: Build Status on GitHub Actions
 .. |Doc Status| image:: https://readthedocs.org/projects/django-extended-choices/badge/?version=latest
    :target: http://django-extended-choices.readthedocs.org
    :alt: Documentation Status on ReadTheDoc
