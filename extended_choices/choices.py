@@ -60,6 +60,7 @@ The documentation format in this file is numpydoc_.
 
 from __future__ import annotations
 
+import keyword
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, overload
@@ -76,6 +77,11 @@ __all__ = [
 _NO_SUBSET_NAME_ = '__NO_SUBSET_NAME__'
 
 _ChoicesT = TypeVar('_ChoicesT', bound='Choices')
+
+
+def _is_valid_attribute_name(name: object) -> bool:
+    """Tell if ``name`` can be used as an attribute with the dot notation (``choices.NAME``)."""
+    return isinstance(name, str) and name.isidentifier() and not keyword.iskeyword(name)
 
 
 def _default_display_transform(const: str) -> str:
@@ -280,8 +286,15 @@ class Choices(list[Any]):
 
         """
 
-        # Check that each new constant is unique.
         constants = [c[0] for c in choices]
+
+        # Check that each new constant can be used as an attribute.
+        invalid_constants = [c for c in constants if not _is_valid_attribute_name(c)]
+        if invalid_constants:
+            raise ValueError("Constants must be valid Python identifiers, and not keywords, to "
+                             "be used as attributes. Invalid constants: %s." % invalid_constants)
+
+        # Check that each new constant is unique.
         constants_doubles = [c for c in constants if constants.count(c) > 1]
         if constants_doubles:
             raise ValueError("You cannot declare two constants with the same constant name. "
@@ -360,10 +373,9 @@ class Choices(list[Any]):
 
             If the first entry of ``*choices`` is a string, then it will be used as a name for a
             new subset that will contain all the given choices.
-        **kwargs : dict
-            name : string
-                Instead of using the first entry of the ``*choices`` to pass a name of a subset to
-                create, you can pass it via the ``name`` named argument.
+        name : string, optional
+            Instead of using the first entry of the ``*choices`` to pass a name of a subset to
+            create, you can pass it via the ``name`` named argument.
 
         Example
         -------
@@ -391,6 +403,7 @@ class Choices(list[Any]):
         ValueError
 
             * if the subset name is defined as first argument and as named argument.
+            * if a constant or the subset name is not a valid Python identifier, or is a keyword.
             * if some constants have the same name or the same value.
             * if at least one constant or value already exists in the instance.
 
@@ -413,6 +426,11 @@ class Choices(list[Any]):
                 raise ValueError("The name of the subset cannot be defined as the first "
                                  "argument and also as a named argument")
             subset_name = name
+
+        # Check the subset name before adding the choices, to not add them if it's invalid.
+        if subset_name and not _is_valid_attribute_name(subset_name):
+            raise ValueError("Cannot use '%s' as a subset name. It must be a valid Python "
+                             "identifier, and not a keyword." % subset_name)
 
         constants = self._convert_choices(choices)
 
@@ -540,10 +558,16 @@ class Choices(list[Any]):
         ------
         ValueError
 
+            * If ``name`` is not a valid Python identifier, or is a keyword.
             * If ``name`` is already an attribute of the ``Choices`` instance.
             * If a constant is not defined as a constant in the ``Choices`` instance.
 
         """
+
+        # Ensure that the name can be used as an attribute.
+        if not _is_valid_attribute_name(name):
+            raise ValueError("Cannot use '%s' as a subset name. It must be a valid Python "
+                             "identifier, and not a keyword." % name)
 
         # Ensure that the name is not already used as an attribute.
         if hasattr(self, name):

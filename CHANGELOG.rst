@@ -19,6 +19,10 @@ Unreleased
   raises a ``TypeError``: before, it was silently ignored
 * ``extended_choices`` declares ``__all__``
 * fix the documented type of ``*choices`` (issue #53)
+* constants and subset names must be valid Python identifiers, and not keywords, to be usable as
+  attributes: a ``ValueError`` is now raised when the ``Choices`` is defined (issue #52). Before,
+  they were accepted (even an empty constant), but only usable with ``getattr`` or
+  ``choices['...']``
 
 Release *v1.3.3* - ``2019-04-16``
 ---------------------------------
