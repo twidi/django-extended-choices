@@ -13,6 +13,12 @@ Unreleased
   instead)
 * doctests work on every supported Python version
 * CI on GitHub Actions instead of Travis CI
+* type hints (``py.typed``, PEP 561), checked with mypy and pyright in strict mode
+* the keyword arguments of the ``Choices`` classes are explicit: ``name``, ``dict_class``,
+  ``mutable``, ``display_transform`` and ``value_transform``. An unknown keyword argument now
+  raises a ``TypeError``: before, it was silently ignored
+* ``extended_choices`` declares ``__all__``
+* fix the documented type of ``*choices`` (issue #53)
 
 Release *v1.3.3* - ``2019-04-16``
 ---------------------------------

@@ -503,6 +503,23 @@ Python versions that Django supports for it:
 For older versions of Django or Python, use the version ``1.3.3`` of this library.
 
 
+Type hints
+----------
+
+The library is typed (it ships a ``py.typed`` file, see `PEP 561`_). We check it with mypy and
+pyright, both in strict mode.
+
+Some parts of the library are dynamic, so their types are not precise:
+
+* The constants and the subsets are attributes created at runtime (``STATES.ONLINE``,
+  ``STATES.NOT_ONLINE``). Type checkers accept them, with the type ``Any``.
+* The ``constant`` attribute of a ``ChoiceEntry`` is a ``str``. Its ``value`` and ``display``
+  attributes, and its additional attributes, have the type ``Any``.
+
+A subset has the type of the ``Choices`` it comes from: ``extract_subset`` called on an
+``AutoChoices`` instance returns an ``AutoChoices`` instance.
+
+
 Tests
 -----
 
@@ -560,6 +577,7 @@ Written by Stephane "Twidi" Angel <s.angel@twidi.com> (http://twidi.com), origin
 .. _Django: http://www.djangoproject.com/
 .. _Github: https://github.com/twidi/django-extended-choices
 .. _GitHub Actions: https://github.com/twidi/django-extended-choices/actions/workflows/tests.yml
+.. _PEP 561: https://peps.python.org/pep-0561/
 .. _officially supported by Django: https://www.djangoproject.com/download/#supported-versions
 .. _ReadTheDoc: http://django-extended-choices.readthedocs.org
 .. _BSD: http://opensource.org/licenses/BSD-3-Clause

@@ -3,10 +3,19 @@ from configparser import ConfigParser
 from importlib.metadata import PackageNotFoundError, version as _distribution_version
 from os import path
 
-from .choices import Choices, OrderedChoices, AutoDisplayChoices, AutoChoices  # noqa: F401
+from .choices import Choices, OrderedChoices, AutoDisplayChoices, AutoChoices
+
+__all__ = [
+    'Choices',
+    'OrderedChoices',
+    'AutoDisplayChoices',
+    'AutoChoices',
+    'EXACT_VERSION',
+    'VERSION',
+]
 
 
-def _extract_version(package_name):
+def _extract_version(package_name: str) -> str:
     try:
         # if package is installed
         version = _distribution_version(package_name)
@@ -19,5 +28,5 @@ def _extract_version(package_name):
     return version
 
 
-EXACT_VERSION = _extract_version('django-extended-choices')
-VERSION = tuple(int(part) for part in EXACT_VERSION.split('.') if part.isnumeric())
+EXACT_VERSION: str = _extract_version('django-extended-choices')
+VERSION: tuple[int, ...] = tuple(int(part) for part in EXACT_VERSION.split('.') if part.isnumeric())
