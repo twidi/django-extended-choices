@@ -9,12 +9,7 @@ The documentation format in this file is numpydoc_.
 
 """
 
-from __future__ import unicode_literals
-
-try:
-    from collections.abc import Mapping
-except ImportError:
-    from collections import Mapping
+from collections.abc import Mapping
 
 from django.utils.functional import Promise
 
@@ -80,7 +75,7 @@ class ChoiceAttributeMixin(object):
         """
 
         if issubclass(cls, Promise):
-            # Special case to manage lazy django stuff like ugettext_lazy
+            # Special case to manage lazy django stuff like gettext_lazy
             return super(ChoiceAttributeMixin, cls).__new__(cls)
 
         return super(ChoiceAttributeMixin, cls).__new__(cls, *args[:1])
@@ -105,9 +100,9 @@ class ChoiceAttributeMixin(object):
         """
 
         if isinstance(self, Promise):
-            # Special case to manage lazy django stuff like ugettext_lazy
+            # Special case to manage lazy django stuff like gettext_lazy
             # pylint: disable=protected-access
-            super(ChoiceAttributeMixin, self).__init__(value._proxy____args, value._proxy____kw)
+            super(ChoiceAttributeMixin, self).__init__(value._args, value._kw)
         else:
             super(ChoiceAttributeMixin, self).__init__()
 
