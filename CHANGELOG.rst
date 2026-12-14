@@ -1,6 +1,19 @@
 Changelog
 =========
 
+Unreleased
+----------
+* support only the versions of Django that are officially supported by Django: 5.2, 6.0 and 6.1,
+  with Python 3.10 to 3.15
+* drop support for Python 2, Python < 3.10, and Django < 5.2 (use ``1.3.3`` for them)
+* fix ``Choices`` with lazy translated displays (``gettext_lazy``) on Django 5.0+: they raised an
+  ``AttributeError`` at import time
+* ``Django>=5.2`` is now a declared dependency, and ``six`` is not a dependency anymore
+* no more ``pkg_resources``/``setuptools`` at runtime to get the version (``importlib.metadata``
+  instead)
+* doctests work on every supported Python version
+* CI on GitHub Actions instead of Travis CI
+
 Release *v1.3.3* - ``2019-04-16``
 ---------------------------------
 * official support for Django 2.2
