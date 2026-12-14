@@ -26,6 +26,7 @@ settings.configure(DATABASE_ENGINE='sqlite3')
 
 from django.core.exceptions import ValidationError
 from django.utils.functional import Promise
+from django.utils import translation
 from django.utils.translation import gettext_lazy
 
 from .choices import Choices, OrderedChoices, AutoDisplayChoices, AutoChoices
@@ -564,6 +565,63 @@ class ChoicesTestCase(BaseTestCase):
         self.assertEqual(choices.displays[gettext_lazy('two')].value, 2)
 
         return
+
+    def test_lazy_displays_should_work_after_a_language_change(self):
+        """Test the access by lazy displays in another language (issue #45).
+
+        Django translates "Yes" and "No" in French: "Oui" and "Non".
+        """
+
+        django.setup()
+
+        for dict_class in (dict, OrderedDict):
+            with self.subTest(dict_class=dict_class):
+
+                with translation.override('en'):
+                    choices = Choices(
+                        ('YES', 1, gettext_lazy('Yes')),
+                        ('NO', 2, gettext_lazy('No')),
+                        dict_class=dict_class,
+                    )
+                    self.assertTrue(choices.has_display('Yes'))
+
+                with translation.override('fr'):
+                    self.assertEqual(str(choices.YES.display), 'Oui')
+
+                    # Access with a lazy display, or with its translation.
+                    self.assertTrue(choices.has_display(gettext_lazy('Yes')))
+                    self.assertTrue(choices.has_display('Oui'))
+                    self.assertFalse(choices.has_display('Yes'))
+                    self.assertEqual(choices.for_display(gettext_lazy('Yes')).value, 1)
+                    self.assertEqual(choices.for_display('Non').value, 2)
+                    self.assertEqual(choices.displays['Oui'].value, 1)
+
+                    # The dict can be iterated (it failed with ``OrderedDict``).
+                    self.assertEqual(
+                        [(str(display), entry.value) for display, entry in choices.displays.items()],
+                        [('Oui', 1), ('Non', 2)],
+                    )
+                    self.assertIn('Oui', repr(choices.displays))
+
+                    # Choices added after a first access are found.
+                    choices.add_choices(('OTHER', 3, gettext_lazy('Other')))
+                    self.assertEqual(choices.for_display('Other').value, 3)
+
+                    # Same for a subset.
+                    subset = choices.extract_subset('NO', 'OTHER')
+                    self.assertEqual(subset.for_display('Non').value, 2)
+
+                # Back to the first language.
+                with translation.override('en'):
+                    self.assertEqual(choices.for_display('Yes').value, 1)
+                    self.assertFalse(choices.has_display('Oui'))
+                    self.assertEqual(len(choices.displays), 3)
+                    self.assertEqual(subset.for_display('No').value, 2)
+
+    def test_displays_should_be_the_same_dict_without_lazy_displays(self):
+        """Test that the ``displays`` dict is built only once without lazy displays."""
+
+        self.assertIs(self.MY_CHOICES.displays, self.MY_CHOICES.displays)
 
     def test_pickle_choice_attribute(self):
         """Test that a choice attribute could be pickled and unpickled."""

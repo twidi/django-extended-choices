@@ -64,6 +64,9 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, overload
 
+from django.utils.functional import Promise
+from django.utils.translation import get_language
+
 from .helpers import ChoiceAttributeMixin, ChoiceEntry
 
 __all__ = [
@@ -211,7 +214,9 @@ class Choices(list[Any]):
     subsets: list[str]
     constants: dict[str, ChoiceEntry]
     values: dict[Any, ChoiceEntry]
-    displays: dict[Any, ChoiceEntry]
+    _displays: dict[Any, ChoiceEntry]
+    _has_lazy_displays: bool
+    _displays_by_language: dict[str | None, dict[Any, ChoiceEntry]]
     _mutable: bool
 
     if TYPE_CHECKING:
@@ -242,7 +247,11 @@ class Choices(list[Any]):
         # Dicts to access ``ChoiceEntry`` instances by constant, value or display value.
         self.constants = self.dict_class()
         self.values = self.dict_class()
-        self.displays = self.dict_class()
+        self._displays = self.dict_class()
+
+        # Lazy displays (``gettext_lazy``) need a ``displays`` dict for each language.
+        self._has_lazy_displays = False
+        self._displays_by_language = {}
 
         # For now this instance is mutable: we need to add the given choices.
         self._mutable = True
@@ -250,6 +259,32 @@ class Choices(list[Any]):
 
         # Now we can set ``_mutable`` to its correct value.
         self._mutable = mutable
+
+    @property
+    def displays(self) -> dict[Any, ChoiceEntry]:
+        """Dict to access the ``ChoiceEntry`` instances by their display value.
+
+        The hash of a lazy display (``gettext_lazy``) is the hash of its translation in the
+        active language. A dict cannot find a key whose hash changed since its insertion, so if
+        at least one display is lazy, this dict is built for each language, when needed.
+
+        Example
+        -------
+
+        >>> MY_CHOICES = Choices(('FOO', 1, 'foo'), ('BAR', 2, 'bar'))
+        >>> MY_CHOICES.displays['bar']
+        ('BAR', 2, 'bar')
+
+        """
+        if not self._has_lazy_displays:
+            return self._displays
+
+        language = get_language()
+        displays = self._displays_by_language.get(language)
+        if displays is None:
+            displays = self.dict_class((entry.display, entry) for entry in self.entries)
+            self._displays_by_language[language] = displays
+        return displays
 
     @property
     def choices(self) -> tuple[tuple[Any, Any], ...]:
@@ -336,7 +371,12 @@ class Choices(list[Any]):
             # Fill dicts to access the ``ChoiceEntry`` instance by its constant, value or display..
             self.constants[choice_entry.constant] = choice_entry
             self.values[choice_entry.value] = choice_entry
-            self.displays[choice_entry.display] = choice_entry
+            self._displays[choice_entry.display] = choice_entry
+            if isinstance(choice_entry.display, Promise):
+                self._has_lazy_displays = True
+
+        # The ``displays`` dicts built for each language miss the new choices.
+        self._displays_by_language.clear()
 
         return constants
 

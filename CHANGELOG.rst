@@ -8,6 +8,10 @@ Unreleased
 * drop support for Python 2, Python < 3.10, and Django < 5.2 (use ``1.3.3`` for them)
 * fix ``Choices`` with lazy translated displays (``gettext_lazy``) on Django 5.0+: they raised an
   ``AttributeError`` at import time
+* fix the access by display (``displays``, ``for_display``, ``has_display``) with lazy translated
+  displays, after a change of the active language: the entries were not found, and with
+  ``dict_class=OrderedDict`` even the iteration on ``displays`` failed (issue #45).
+  ``displays`` is now a read-only property
 * ``Django>=5.2`` is now a declared dependency, and ``six`` is not a dependency anymore
 * no more ``pkg_resources``/``setuptools`` at runtime to get the version (``importlib.metadata``
   instead)
