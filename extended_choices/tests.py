@@ -459,6 +459,36 @@ class ChoicesTestCase(BaseTestCase):
                 ('add_choices', 123, 'Existing attribute'),
             )
 
+    def test_constants_should_be_valid_attribute_names(self):
+        """Test that constants that cannot be used as attributes are refused (issue #52)."""
+
+        for constant in ('1FOUR', 'FOUR-4', 'FOUR 4', '', 'class', 'None', 4):
+            with self.subTest(constant=constant):
+                with self.assertRaises(ValueError) as raise_context:
+                    self.MY_CHOICES.add_choices(
+                        ('FOUR', 4, 'And four to go'),
+                        (constant, 5, 'Invalid constant'),
+                    )
+                self.assertIn('Invalid constants', str(raise_context.exception))
+                with self.assertRaises(ValueError):
+                    Choices((constant, 5, 'Invalid constant'))
+
+        # Nothing was added.
+        self.assertFalse(self.MY_CHOICES.has_constant('FOUR'))
+        self.assertEqual(len(self.MY_CHOICES), 3)
+
+        # Valid identifiers are accepted, including soft keywords and non-ASCII letters.
+        choices = Choices(('match', 1, 'one'), ('_TWO', 2, 'two'), ('ÉTÉ', 3, 'three'))
+        self.assertEqual(choices.match, 1)
+        self.assertEqual(choices._TWO, 2)
+        self.assertEqual(choices.ÉTÉ, 3)
+
+        # Same for the ``Auto*Choices`` classes.
+        with self.assertRaises(ValueError):
+            AutoDisplayChoices(('1FOUR', 4))
+        with self.assertRaises(ValueError):
+            AutoChoices('1FOUR')
+
     def test_validating_subset(self):
         """Test that new subset is valid."""
 
@@ -472,6 +502,27 @@ class ChoicesTestCase(BaseTestCase):
         # Using an undefined constant
         with self.assertRaises(ValueError):
             self.MY_CHOICES.add_subset("EVEN", ("TWO", "FOUR"))
+
+    def test_subset_names_should_be_valid_attribute_names(self):
+        """Test that subset names that cannot be used as attributes are refused (issue #52)."""
+
+        for name in ('1ODD', 'ODD-1', 'ODD 1', 'class'):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    self.MY_CHOICES.add_subset(name, ("ONE", "THREE"))
+
+                # The choices are not added if the subset name is invalid.
+                with self.assertRaises(ValueError):
+                    self.MY_CHOICES.add_choices(name, ('FOUR', 4, 'And four to go'))
+                with self.assertRaises(ValueError):
+                    self.MY_CHOICES.add_choices(('FOUR', 4, 'And four to go'), name=name)
+                self.assertFalse(self.MY_CHOICES.has_constant('FOUR'))
+
+                with self.assertRaises(ValueError):
+                    Choices(('FOUR', 4, 'And four to go'), name=name)
+
+        # Only the subset created in ``init_choices``.
+        self.assertEqual(self.MY_CHOICES.subsets, ['ODD'])
 
     def test_for_methods(self):
         """Test the ``for_constant``, ``for_value`` and ``for_display`` methods."""
@@ -656,15 +707,16 @@ class ChoicesTestCase(BaseTestCase):
     def test_bool(self):
         """Test that having 0 or "" return `False` in a boolean context"""
 
+        # A constant cannot be empty: it must be usable as an attribute.
         bool_choices = Choices(
-            ('', 0, ''),
+            ('EMPTY', 0, ''),
             ('FOO', 1, 'bar'),
         )
 
         first = bool_choices.for_value(0)
         second = bool_choices.for_value(1)
 
-        self.assertFalse(first.constant)
+        self.assertTrue(first.constant)
         self.assertFalse(first.value)
         self.assertFalse(first.display)
 
