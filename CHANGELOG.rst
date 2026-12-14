@@ -1,6 +1,21 @@
 Changelog
 =========
 
+Unreleased
+----------
+* support for Django 5.0+: the lazy translation proxy (``gettext_lazy``) keeps its
+  arguments on ``_args``/``_kw`` since Django 5.0, which broke every ``Choices`` with a
+  lazy display at import time (older Django versions still work)
+* no more ``pkg_resources``/``setuptools`` at runtime (``importlib.metadata`` instead):
+  ``pkg_resources`` is removed from setuptools 81, and absent from Python 3.12+ virtual
+  environments without setuptools
+* official support for Django 3.2, 4.2, 5.2, 6.0 and 6.1, and Python 3.8 to 3.14
+* drop support for Python 2 and Python < 3.8, and for Django < 3.2
+* tests: ``gettext_lazy`` instead of ``ugettext_lazy`` (removed in Django 4.0), doctests
+  independent of the Python version (``OrderedDict`` repr changed in 3.12, attribute
+  error suggestions added in 3.10)
+* CI on GitHub Actions instead of Travis CI
+
 Release *v1.3.3* - ``2019-04-16``
 ---------------------------------
 * official support for Django 2.2

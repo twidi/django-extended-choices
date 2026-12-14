@@ -535,8 +535,8 @@ Don't forget to run the tests ;)
 
 Feel free to propose a pull request on Github_!
 
-A few minutes after your pull request, tests will be executed on TravisCi_ for all the versions
-of python and Django we support.
+A few minutes after your pull request, tests will be executed on `GitHub Actions`_ for all the
+versions of python and Django we support.
 
 
 Documentation
@@ -559,16 +559,16 @@ Written by Stephane "Twidi" Angel <s.angel@twidi.com> (http://twidi.com), origin
 .. _choices: http://docs.djangoproject.com/en/1.5/ref/models/fields/#choices
 .. _Django: http://www.djangoproject.com/
 .. _Github: https://github.com/twidi/django-extended-choices
-.. _TravisCi: https://travis-ci.org/twidi/django-extended-choices/pull_requests
+.. _GitHub Actions: https://github.com/twidi/django-extended-choices/actions
 .. _ReadTheDoc: http://django-extended-choices.readthedocs.org
 .. _BSD: http://opensource.org/licenses/BSD-3-Clause
 
 .. |PyPI Version| image:: https://img.shields.io/pypi/v/django-extended-choices.png
    :target: https://pypi.python.org/pypi/django-extended-choices
    :alt: PyPI Version
-.. |Build Status| image:: https://travis-ci.org/twidi/django-extended-choices.png
-   :target: https://travis-ci.org/twidi/django-extended-choices
-   :alt: Build Status on Travis CI
+.. |Build Status| image:: https://github.com/twidi/django-extended-choices/actions/workflows/tests.yml/badge.svg
+   :target: https://github.com/twidi/django-extended-choices/actions/workflows/tests.yml
+   :alt: Build Status on GitHub Actions
 .. |Doc Status| image:: https://readthedocs.org/projects/django-extended-choices/badge/?version=latest
    :target: http://django-extended-choices.readthedocs.org
    :alt: Documentation Status on ReadTheDoc

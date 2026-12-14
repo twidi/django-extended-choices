@@ -107,7 +107,13 @@ class ChoiceAttributeMixin(object):
         if isinstance(self, Promise):
             # Special case to manage lazy django stuff like ugettext_lazy
             # pylint: disable=protected-access
-            super(ChoiceAttributeMixin, self).__init__(value._proxy____args, value._proxy____kw)
+            # The lazy proxy keeps the arguments of the lazy call on private attributes:
+            # ``_args``/``_kw`` since Django 5.0, ``_proxy____args``/``_proxy____kw`` before.
+            try:
+                args, kw = value._args, value._kw
+            except AttributeError:
+                args, kw = value._proxy____args, value._proxy____kw
+            super(ChoiceAttributeMixin, self).__init__(args, kw)
         else:
             super(ChoiceAttributeMixin, self).__init__()
 

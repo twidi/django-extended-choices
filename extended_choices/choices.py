@@ -166,12 +166,12 @@ class Choices(list):
     40
     >>> ALIGNMENTS.for_constant('NEUTRAL').display
     'neutral'
-    >>> ALIGNMENTS.constants
-    OrderedDict([('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.values
-    OrderedDict([(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.displays
-    OrderedDict([('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))])
+    >>> list(ALIGNMENTS.constants.items())
+    [('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.values.items())
+    [(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.displays.items())
+    [('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))]
 
     You can create subsets of choices:
 
@@ -425,10 +425,10 @@ class Choices(list):
         2
         >>> subset.for_constant('DRAFT') is STATES.for_constant('DRAFT')
         True
-        >>> subset.ONLINE
+        >>> subset.ONLINE  # doctest: +ELLIPSIS
         Traceback (most recent call last):
         ...
-        AttributeError: 'Choices' object has no attribute 'ONLINE'
+        AttributeError: 'Choices' object has no attribute 'ONLINE'...
 
 
         Raises
@@ -503,10 +503,10 @@ class Choices(list):
         2
         >>> STATES.NOT_ONLINE.for_constant('DRAFT') is STATES.for_constant('DRAFT')
         True
-        >>> STATES.NOT_ONLINE.ONLINE
+        >>> STATES.NOT_ONLINE.ONLINE  # doctest: +ELLIPSIS
         Traceback (most recent call last):
         ...
-        AttributeError: 'Choices' object has no attribute 'ONLINE'
+        AttributeError: 'Choices' object has no attribute 'ONLINE'...
 
 
         Raises
@@ -876,12 +876,12 @@ class OrderedChoices(Choices):
     >>> ALIGNMENTS.dict_class
     <class 'collections.OrderedDict'>
 
-    >>> ALIGNMENTS.constants
-    OrderedDict([('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.values
-    OrderedDict([(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.displays
-    OrderedDict([('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))])
+    >>> list(ALIGNMENTS.constants.items())
+    [('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.values.items())
+    [(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.displays.items())
+    [('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))]
 
     """
 
