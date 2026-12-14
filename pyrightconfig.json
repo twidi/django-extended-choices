@@ -1,0 +1,13 @@
+{
+  "include": [
+    "extended_choices",
+    "typing_tests"
+  ],
+  "exclude": [
+    "extended_choices/tests.py"
+  ],
+  "pythonVersion": "3.10",
+  "typeCheckingMode": "strict",
+  "reportUnnecessaryTypeIgnoreComment": "error",
+  "enableTypeIgnoreComments": false
+}

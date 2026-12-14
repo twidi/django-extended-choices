@@ -9,9 +9,13 @@ The documentation format in this file is `numpydoc`_.
 
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 from django import forms
 
-from . import Choices
+from .choices import Choices
 
 
 class NamedExtendedChoiceFormField(forms.Field):
@@ -20,17 +24,18 @@ class NamedExtendedChoiceFormField(forms.Field):
     Should not be very useful in normal HTML form, but if API validation is done via a form, it
     will to have more readable constants in the API that values
     """
-    def __init__(self, choices, *args, **kwargs):
+    def __init__(self, choices: Choices, *args: Any, **kwargs: Any) -> None:
         """Override to ensure that the ``choices`` argument is a ``Choices`` object."""
 
-        super(NamedExtendedChoiceFormField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
-        if not isinstance(choices, Choices):
+        # Checked at runtime for code without type checking.
+        if not isinstance(choices, Choices):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ValueError("`choices` must be an instance of `extended_choices.Choices`.")
 
         self.choices = choices
 
-    def to_python(self, value):
+    def to_python(self, value: Any) -> Any:
         """Convert the constant to the real choice value."""
 
         # ``is_required`` is already checked in ``validate``.
