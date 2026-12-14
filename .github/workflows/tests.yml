@@ -1,0 +1,74 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }} / Django ${{ matrix.django }}
+    runs-on: ubuntu-latest
+    # Django ``main`` is the next release in development: a failure there is a warning, not a blocker.
+    continue-on-error: ${{ matrix.django == 'main' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Supported Django versions and their Python versions:
+        # https://docs.djangoproject.com/en/dev/faq/install/#what-python-version-can-i-use-with-django
+        include:
+          - {django: '5.2', python: '3.10'}
+          - {django: '5.2', python: '3.11'}
+          - {django: '5.2', python: '3.12'}
+          - {django: '5.2', python: '3.13'}
+          - {django: '5.2', python: '3.14'}
+          - {django: '6.0', python: '3.12'}
+          - {django: '6.0', python: '3.13'}
+          - {django: '6.0', python: '3.14'}
+          - {django: '6.1', python: '3.12'}
+          - {django: '6.1', python: '3.13'}
+          - {django: '6.1', python: '3.14'}
+          - {django: '6.1', python: '3.15'}
+          - {django: 'main', python: '3.12'}
+          - {django: 'main', python: '3.15'}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - name: Install Django ${{ matrix.django }}
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.django }}" = "main" ]; then
+            pip install https://github.com/django/django/archive/main.tar.gz
+          else
+            pip install "Django~=${{ matrix.django }}.0"
+          fi
+      - name: Install package
+        run: pip install -e ".[dev]"
+      - name: Show versions
+        run: pip freeze
+      - name: Unit tests
+        run: |
+          coverage run -m --source=extended_choices extended_choices.tests
+          coverage report
+      - name: Doctests
+        run: python -m extended_choices
+
+  flake8:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: pip install flake8
+      - run: flake8 extended_choices --ignore E501,E402,E731
