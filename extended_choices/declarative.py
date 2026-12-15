@@ -22,6 +22,7 @@ from .choices import (
     Choices,
     _default_display_transform,  # pyright: ignore[reportPrivateUsage]
     _default_value_transform,  # pyright: ignore[reportPrivateUsage]
+    _is_valid_attribute_name,  # pyright: ignore[reportPrivateUsage]
 )
 from .helpers import ChoiceAttributeMixin, ChoiceEntry
 
@@ -41,6 +42,9 @@ _NOT_GIVEN: Any = object()
 _RESERVED_ATTRIBUTE_NAMES = frozenset({
     'constant', 'choice', 'attributes', 'choice_entry', 'original_value', 'creator_type',
 })
+
+# Properties of the metaclass: they hide a class attribute with the same name.
+_METACLASS_PROPERTIES = ('choices', 'entries', 'constants', 'values', 'displays', 'subsets', 'as_choices')
 
 
 def _get_internal(owner: object) -> Choices:
@@ -294,8 +298,62 @@ class Subset:
         raise AttributeError(name)
 
 
+def _saved_name(descriptor: Choice[Any] | Subset) -> str | None:
+    """Return the name saved by ``__set_name__``: the constant of a ``Choice``, the name of a ``Subset``."""
+    if isinstance(descriptor, Choice):
+        return descriptor.constant
+    return descriptor.name
+
+
+def _reset_owner(descriptor: Choice[Any] | Subset) -> None:
+    """Reset the owner and the saved name of a ``Choice`` or a ``Subset``, so it can be used again."""
+    descriptor.owner = None
+    if isinstance(descriptor, Choice):
+        descriptor.constant = None
+    else:
+        descriptor.name = None
+
+
+class _ClassNamespace(dict[str, Any]):
+    """Namespace of the body of a choices class, returned by ``ChoicesClassType.__prepare__``.
+
+    Parameters
+    ----------
+    class_name : str
+        The name of the class that is created (used in the error messages).
+
+    Raises
+    ------
+    ValueError
+        If a name is assigned a second time and the old or the new value is a ``Choice`` or a
+        ``Subset``. Other names can be assigned again (``@typing.overload`` methods, loop
+        variables).
+
+    """
+
+    def __init__(self, class_name: str) -> None:
+        super().__init__()
+        self.class_name = class_name
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        if key in self and (isinstance(self[key], (Choice, Subset)) or isinstance(value, (Choice, Subset))):
+            raise ValueError('"%s" is assigned twice in the body of %s' % (key, self.class_name))
+        super().__setitem__(key, value)
+
+
 class ChoicesClassType(type):
-    """Metaclass of ``ChoicesClass``: builds the internal ``Choices`` of each class."""
+    """Metaclass of ``ChoicesClass``: validates the body and builds the internal ``Choices`` of each class."""
+
+    @classmethod
+    def __prepare__(  # noqa: N804
+        mcs,
+        name: str,
+        bases: tuple[type, ...],
+        /,
+        **kwargs: Any,
+    ) -> _ClassNamespace:
+        """Return the namespace of the class body, which refuses some double assignments."""
+        return _ClassNamespace(name)
 
     def __new__(
         mcs,  # noqa: N804
@@ -305,37 +363,98 @@ class ChoicesClassType(type):
         /,
         **kwargs: Any,
     ) -> ChoicesClassType:
-        cls = super().__new__(mcs, name, bases, dict(namespace), **kwargs)
-        config = cast('type[ChoicesClass]', cls)
+        """Validate the body, create the class, and build its internal ``Choices``.
 
-        entries: list[ChoiceEntry] = []
-        values: dict[str, Any] = {}
-        for constant, item in namespace.items():
-            if not isinstance(item, Choice):
+        Raises
+        ------
+        TypeError
+            For class keyword arguments, and for some wrong values or ``Subset`` arguments.
+        ValueError
+            For an invalid name, a reused ``Choice`` or ``Subset`` object, or invalid content.
+
+        """
+        # 1. Class keyword arguments: the configuration uses class attributes.
+        if kwargs:
+            raise TypeError('The choices class %s does not accept class keyword arguments (%s): '
+                            'set class attributes instead' % (name, ', '.join(sorted(kwargs))))
+
+        # 2. The Choice and Subset objects of the body, and those without owner yet.
+        descriptors: dict[str, Choice[Any] | Subset] = {
+            key: item for key, item in namespace.items() if isinstance(item, (Choice, Subset))
+        }
+        unowned = [descriptor for descriptor in descriptors.values() if descriptor.owner is None]
+
+        # 4. The names of the body.
+        stripped_name = name.lstrip('_')
+        # Python mangles "__X" to "_<name without leading underscores>__X" (not when this name is empty).
+        mangled_prefix = '_%s__' % stripped_name if stripped_name else '__'
+        names_by_id: dict[int, str] = {}
+        for key, descriptor in descriptors.items():
+            if not _is_valid_attribute_name(key):
+                raise ValueError('"%s" in %s is not a valid Python identifier, or is a keyword' % (key, name))
+            if key.startswith('__') or key.startswith(mangled_prefix):
+                raise ValueError('"%s" in %s starts with two underscores (Python mangles such a name)' % (key, name))
+            if any(hasattr(base, key) for base in bases):
+                raise ValueError('"%s" in %s is already an attribute of a base class' % (key, name))
+            if id(descriptor) in names_by_id:
+                raise ValueError('"%s" and "%s" in %s are the same object' % (names_by_id[id(descriptor)], key, name))
+            names_by_id[id(descriptor)] = key
+        for key in namespace:
+            if key in descriptors or (key.startswith('__') and key.endswith('__')):
                 continue
-            choice: Choice[Any] = item  # pyright: ignore[reportUnknownVariableType]
-            value, display = _compute_value_and_display(config, choice, constant)
-            values[constant] = value
-            entries.append(_build_entry(
-                config.choices_class.ChoiceEntryClass,
-                constant,
-                value,
-                display,
-                choice.attributes or None,
-            ))
+            if key in _METACLASS_PROPERTIES:
+                raise ValueError('"%s" in %s is a property of the metaclass, it cannot be set' % (key, name))
+            if key == '_internal_choices':
+                raise ValueError('"%s" in %s is a reserved name' % (key, name))
 
-        internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
-        type.__setattr__(cls, '_internal_choices', internal)
+        # 5. The class. On any failure, the objects of the body can be used again.
+        try:
+            cls = super().__new__(mcs, name, bases, dict(namespace))
+            config = cast('type[ChoicesClass]', cls)
 
-        for subset_name, item in namespace.items():
-            if not isinstance(item, Subset):
-                continue
-            subset: Subset = item
-            constants = [_resolve_subset_argument(argument, cls, values) for argument in subset.arguments]
-            for constant in constants:
-                if not internal.has_constant(constant):
-                    raise ValueError('"%s" in the subset "%s" is not a constant of %s' % (constant, subset_name, name))
-            internal.add_subset(subset_name, constants)
+            for key, descriptor in descriptors.items():
+                if descriptor.owner is not config or _saved_name(descriptor) != key:
+                    raise ValueError('"%s" in %s is already used as "%s" in %r'
+                                     % (key, name, _saved_name(descriptor), descriptor.owner))
+
+            probe = config.choices_class(dict_class=config.dict_class, mutable=False)
+            for key in descriptors:
+                if hasattr(probe, key):
+                    raise ValueError('"%s" in %s is an attribute of the choices_class %s'
+                                     % (key, name, config.choices_class.__name__))
+
+            entries: list[ChoiceEntry] = []
+            values: dict[str, Any] = {}
+            for constant, descriptor in descriptors.items():
+                if not isinstance(descriptor, Choice):
+                    continue
+                value, display = _compute_value_and_display(config, descriptor, constant)
+                values[constant] = value
+                entries.append(_build_entry(
+                    config.choices_class.ChoiceEntryClass,
+                    constant,
+                    value,
+                    display,
+                    descriptor.attributes or None,
+                ))
+
+            internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
+            type.__setattr__(cls, '_internal_choices', internal)
+
+            for subset_name, descriptor in descriptors.items():
+                if not isinstance(descriptor, Subset):
+                    continue
+                constants = [_resolve_subset_argument(argument, cls, values) for argument in descriptor.arguments]
+                for constant in constants:
+                    if not internal.has_constant(constant):
+                        raise ValueError('"%s" in the subset "%s" is not a constant of %s'
+                                         % (constant, subset_name, name))
+                internal.add_subset(subset_name, constants)
+        except BaseException:
+            for descriptor in unowned:
+                if descriptor.owner is not None:
+                    _reset_owner(descriptor)
+            raise
         return cls
 
     def __iter__(cls) -> Iterator[tuple[Any, Any]]:

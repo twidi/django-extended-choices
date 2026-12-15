@@ -5,6 +5,7 @@ import unittest
 from collections import OrderedDict
 from copy import copy, deepcopy
 from decimal import Decimal
+from typing import overload
 
 from django.conf import settings
 
@@ -309,6 +310,194 @@ class SubsetTestCase(unittest.TestCase):
         import extended_choices
         self.assertIs(extended_choices.Subset, Subset)
         self.assertIn('Subset', extended_choices.__all__)
+
+
+def make_class(namespace: dict, bases=(ChoicesClass,), name='Generated'):
+    """Create a choices class with ``__prepare__`` (``types.new_class``), one item at a time."""
+    def exec_body(ns):
+        for key, value in namespace.items():
+            ns[key] = value
+    return types.new_class(name, bases, exec_body=exec_body)
+
+
+class ValidationTestCase(unittest.TestCase):
+
+    def test_class_keyword_arguments_are_refused(self):
+        with self.assertRaises(TypeError):
+            types.new_class('Bad', (ChoicesClass,), {'dict_class': OrderedDict})
+
+    def test_invalid_names_are_refused(self):
+        for name in ('not valid', 'class', '1A', '__X__'):
+            for obj in (Choice(1, 'a'), Subset()):
+                with self.subTest(name=name, obj=obj), self.assertRaises(ValueError):
+                    make_class({name: obj})
+
+    def test_mangled_names_are_refused(self):
+        with self.assertRaises(ValueError):
+            class Mangled(ChoicesClass):
+                __X = Choice(1, 'a')
+        with self.assertRaises(ValueError):
+            class __Odd(ChoicesClass):
+                __X = Choice(1, 'a')
+
+    def test_single_leading_underscore_is_accepted(self):
+        class _Private(ChoicesClass):
+            _X = Choice(1, 'a')
+        self.assertEqual(_Private._X, 1)
+        self.assertEqual(_Private.constants['_X'].display, 'a')
+
+    def test_names_of_base_attributes_are_refused(self):
+        class Mixin:
+            def helper(self):
+                return 'helper'
+        names = ('choices', 'values', 'entries', 'as_choices', 'mro', 'for_value',
+                 'do_not_call_in_templates', 'dict_class', 'mutable', 'choices_class',
+                 'display_transform', 'value_transform', '_internal_choices')
+        for name in names:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                make_class({name: Choice(1, 'a')})
+        with self.assertRaises(ValueError):
+            make_class({'helper': Choice(1, 'a')}, bases=(ChoicesClass, Mixin))
+
+    def test_names_of_the_internal_choices_are_refused(self):
+        for name in ('index', 'count', 'ChoiceEntryClass', '_mutable'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'is an attribute of the choices_class'):
+                make_class({name: Choice(1, 'a')})
+
+    def test_normal_base_that_holds_a_choice(self):
+        class Normal:
+            X = Choice(1, 'x')
+
+        class Child(ChoicesClass, Normal):
+            A = Choice(2, 'a')
+        self.assertEqual(Child.A, 2)
+        with self.assertRaises(AttributeError):
+            Child.X
+        with self.assertRaises(TypeError):
+            class Reusing(ChoicesClass, Normal):
+                X = Choice(3, 'x')
+
+    def test_other_body_attributes(self):
+        for name in ('choices', 'as_choices', '_internal_choices'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                make_class({name: 5})
+
+        class Overrides(ChoicesClass):
+            """Methods and configuration can be overridden."""
+            mutable = False
+            A = Choice(1, 'a')
+
+            @classmethod
+            def for_value(cls, value):
+                return 'overridden'
+        self.assertEqual(Overrides.for_value(1), 'overridden')
+        self.assertEqual(Overrides.for_constant('A').value, 1)
+
+    def test_double_assignment(self):
+        def body_choice_then_choice(ns):
+            ns['A'] = Choice(1, 'a')
+            ns['A'] = Choice(2, 'b')
+
+        def body_choice_then_value(ns):
+            ns['A'] = Choice(1, 'a')
+            ns['A'] = 5
+
+        def body_value_then_choice(ns):
+            ns['A'] = 5
+            ns['A'] = Choice(1, 'a')
+
+        def body_subset_then_subset(ns):
+            ns['A'] = Choice(1, 'a')
+            ns['S'] = Subset('A')
+            ns['S'] = Subset('A')
+        for body in (body_choice_then_choice, body_choice_then_value, body_value_then_choice,
+                     body_subset_then_subset):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                types.new_class('Bad', (ChoicesClass,), exec_body=body)
+
+        class WithOverloads(ChoicesClass):
+            A = Choice(1, 'a')
+            for _i in range(2):
+                pass
+
+            @overload
+            @classmethod
+            def f(cls, x: int) -> int: ...
+            @overload
+            @classmethod
+            def f(cls, x: str) -> str: ...
+
+            @classmethod
+            def f(cls, x):
+                return x
+        self.assertEqual(WithOverloads.f(3), 3)
+
+    def test_same_object_twice_in_a_body(self):
+        choice = Choice(1, 'a')
+        with self.assertRaises(ValueError):
+            make_class({'A': choice, 'B': choice})
+
+    def test_choice_reused_in_another_class(self):
+        choice = Choice(1, 'a')
+
+        class First(ChoicesClass):
+            X = choice
+        with self.assertRaises(ValueError):
+            class Second(ChoicesClass):
+                Y = choice
+        self.assertEqual(First.X, 1)
+        self.assertEqual(choice.constant, 'X')
+
+    def test_owners_are_reset_after_a_failed_creation(self):
+        choice = Choice(1, 'a')
+        with self.assertRaises(ValueError):
+            class Bad(ChoicesClass):
+                X = choice
+                Y = Choice(1, 'duplicate value')
+
+        class Good(ChoicesClass):
+            X = choice
+        self.assertEqual(Good.X, 1)
+
+    def test_owners_are_reset_after_a_failure_in_init_subclass(self):
+        class Failing(ChoicesClass):
+            def __init_subclass__(cls, **kwargs):
+                super().__init_subclass__(**kwargs)
+                raise LookupError('boom')
+        choice = Choice(1, 'a')
+        with self.assertRaises(LookupError):
+            class Child(Failing):
+                X = choice
+        self.assertIsNone(choice.owner)
+
+        class Good(ChoicesClass):
+            X = choice
+        self.assertEqual(Good.X, 1)
+
+    def test_api_is_not_ready_during_init_subclass(self):
+        seen = {}
+
+        class Base(ChoicesClass):
+            def __init_subclass__(cls, **kwargs):
+                super().__init_subclass__(**kwargs)
+                try:
+                    list(cls)
+                except RuntimeError as error:
+                    seen['error'] = str(error)
+
+        class Child(Base):
+            A = Choice(1, 'a')
+        self.assertIn('is not ready', seen['error'])
+        self.assertEqual(Child.A, 1)
+
+    def test_descriptors_in_a_normal_class(self):
+        class Normal:
+            X = Choice(1, 'a')
+            S = Subset()
+        with self.assertRaises(TypeError):
+            Normal.X
+        with self.assertRaises(TypeError):
+            Normal.S
 
 
 if __name__ == '__main__':
