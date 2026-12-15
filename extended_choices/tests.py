@@ -1240,5 +1240,8 @@ class AutoChoicesTestCase(BaseTestCase):
         self.assertEqual(MY_CHOICES.ALL.constants, MY_CHOICES.constants)
 
 
+from .tests_declarative import *  # noqa: E402,F401,F403
+
+
 if __name__ == "__main__":
     unittest.main()

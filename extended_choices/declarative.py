@@ -1,0 +1,220 @@
+"""Provides a class syntax to declare choices: ``ChoicesClass`` and ``Choice``.
+
+Example
+-------
+
+>>> class STATES(ChoicesClass):
+...     ONLINE = Choice(1, 'Online')
+...     DRAFT = Choice(2, 'Draft')
+>>> STATES.ONLINE
+1
+>>> STATES.ONLINE.display
+'Online'
+
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, cast, overload
+
+from .choices import (
+    Choices,
+    _default_display_transform,  # pyright: ignore[reportPrivateUsage]
+    _default_value_transform,  # pyright: ignore[reportPrivateUsage]
+)
+from .helpers import ChoiceEntry
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeVar as _TypeVarWithDefault
+
+    T = _TypeVarWithDefault('T', default=str)
+else:
+    T = TypeVar('T')
+
+__all__ = ['Choice', 'ChoicesClass', 'ChoicesClassType']
+
+# Marks "no value given" in ``Choice`` (``None`` is an invalid value).
+_NOT_GIVEN: Any = object()
+
+# Names that break the additional attributes of a choice entry.
+_RESERVED_ATTRIBUTE_NAMES = frozenset({
+    'constant', 'choice', 'attributes', 'choice_entry', 'original_value', 'creator_type',
+})
+
+
+def _get_internal(owner: object) -> Choices:
+    """Return the internal ``Choices`` instance of a choices class.
+
+    Parameters
+    ----------
+    owner : object
+        The choices class that holds the internal ``Choices``.
+
+    Returns
+    -------
+    Choices
+        The internal instance, read in the ``__dict__`` of ``owner`` (never inherited).
+
+    Raises
+    ------
+    TypeError
+        If ``owner`` is not a choices class.
+    RuntimeError
+        If the internal instance does not exist yet (the class is not ready).
+
+    """
+    if not isinstance(owner, ChoicesClassType):
+        raise TypeError('%r is not a choices class' % (owner,))
+    if '_internal_choices' not in owner.__dict__:
+        raise RuntimeError('The choices class %s is not ready' % (owner.__name__,))
+    return cast(Choices, owner.__dict__['_internal_choices'])
+
+
+def _build_entry(
+    entry_class: type[ChoiceEntry],
+    constant: str,
+    value: Any,
+    display: Any,
+    attributes: Mapping[str, Any] | None,
+) -> ChoiceEntry:
+    """Build a choice entry, without additional attributes if ``attributes`` is ``None``."""
+    if attributes is None:
+        return entry_class((constant, value, display))
+    return entry_class((constant, value, display, attributes))
+
+
+class Choice(Generic[T]):
+    """Declare a choice in the body of a choices class.
+
+    The name of the attribute is the constant. On the class, the attribute returns the value.
+
+    Parameters
+    ----------
+    value : T, optional
+        The value of the choice. If not given, it is ``value_transform(constant)``.
+        ``None`` is refused.
+    display : Any, optional
+        The display of the choice. If ``None``, it is ``display_transform(constant)``.
+    **attributes : Any
+        The additional attributes of the choice entry.
+
+    Attributes
+    ----------
+    owner : type or None
+        The class where the choice is declared (set by ``__set_name__``).
+    constant : str or None
+        The name of the choice (set by ``__set_name__``).
+    raw_value : Any
+        The value as given, or a marker if not given.
+    raw_display : Any
+        The display as given.
+    attributes : dict
+        The additional attributes.
+
+    Raises
+    ------
+    ValueError
+        If the value is ``None``, or if the name of an additional attribute is not valid.
+
+    """
+
+    owner: type | None
+    constant: str | None
+    raw_value: Any
+    raw_display: Any
+    attributes: dict[str, Any]
+
+    @overload
+    def __init__(self, value: T, display: Any = None, **attributes: Any) -> None: ...
+
+    @overload
+    def __init__(self, *, display: Any = None, **attributes: Any) -> None: ...
+
+    def __init__(self, value: Any = _NOT_GIVEN, display: Any = None, **attributes: Any) -> None:
+        if value is None:
+            raise ValueError('None is not a valid value for a choice')
+        for name in attributes:
+            if name in _RESERVED_ATTRIBUTE_NAMES or name.startswith('_') or hasattr(ChoiceEntry, name):
+                raise ValueError('"%s" cannot be used as the name of an additional attribute' % name)
+        self.owner = None
+        self.constant = None
+        self.raw_value = value
+        self.raw_display = display
+        self.attributes = attributes
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        """Save the owner and the constant, the first time only. Never raises."""
+        if self.owner is None:
+            self.owner = owner
+            self.constant = name
+
+    def __get__(self, instance: object, owner: Any) -> T:
+        """Return the value of the choice, read in the internal ``Choices`` of ``owner``."""
+        internal = _get_internal(owner)
+        constant = self.constant
+        if constant is not None and internal.has_constant(constant):
+            return cast(T, getattr(internal, constant))
+        raise AttributeError(constant)
+
+
+class ChoicesClassType(type):
+    """Metaclass of ``ChoicesClass``: builds the internal ``Choices`` of each class."""
+
+    def __new__(
+        mcs,  # noqa: N804
+        name: str,
+        bases: tuple[type, ...],
+        namespace: dict[str, Any],
+        /,
+        **kwargs: Any,
+    ) -> ChoicesClassType:
+        cls = super().__new__(mcs, name, bases, dict(namespace), **kwargs)
+        config = cast('type[ChoicesClass]', cls)
+
+        entries: list[ChoiceEntry] = []
+        for constant, item in namespace.items():
+            if not isinstance(item, Choice):
+                continue
+            choice: Choice[Any] = item  # pyright: ignore[reportUnknownVariableType]
+            value = choice.raw_value
+            if value is _NOT_GIVEN:
+                value = config.value_transform(constant)
+            display = choice.raw_display
+            if display is None:
+                display = config.display_transform(constant)
+            entries.append(_build_entry(
+                config.choices_class.ChoiceEntryClass,
+                constant,
+                value,
+                display,
+                choice.attributes or None,
+            ))
+
+        internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
+        type.__setattr__(cls, '_internal_choices', internal)
+        return cls
+
+
+class ChoicesClass(metaclass=ChoicesClassType):
+    """Base class to declare choices with a class.
+
+    Example
+    -------
+
+    >>> class STATES(ChoicesClass):
+    ...     ONLINE = Choice(1, 'Online')
+    >>> STATES.ONLINE.constant
+    'ONLINE'
+
+    """
+
+    dict_class: ClassVar[type[dict[Any, Any]]] = dict
+    mutable: ClassVar[bool] = True
+    choices_class: ClassVar[type[Choices]] = Choices
+    display_transform: Callable[[str], Any] = staticmethod(_default_display_transform)
+    value_transform: Callable[[str], Any] = staticmethod(_default_value_transform)
+    do_not_call_in_templates: ClassVar[bool] = True
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        raise TypeError('%s cannot be instantiated' % type(self).__name__)
