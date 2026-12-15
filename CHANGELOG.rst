@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Unreleased
-----------
+Release *v2.0.0* - ``2026-12-15``
+---------------------------------
 * add a class syntax to declare choices: ``ChoicesClass``, ``Choice`` and ``Subset`` (#31)
 * add type hints (PEP 561), checked with mypy and pyright
 * ``NamedExtendedChoiceFormField`` accepts a choices class
