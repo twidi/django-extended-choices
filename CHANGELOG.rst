@@ -3,33 +3,16 @@ Changelog
 
 Unreleased
 ----------
-* new class syntax to declare choices: ``ChoicesClass``, ``Choice`` and ``Subset`` (issue #31).
-  Values are typed for type checkers. ``NamedExtendedChoiceFormField`` accepts a choices class.
-  ``from extended_choices import *`` now also exports ``ChoicesClass``, ``Choice`` and ``Subset``
-* support only the versions of Django that are officially supported by Django: 5.2, 6.0 and 6.1,
-  with Python 3.10 to 3.15
-* drop support for Python 2, Python < 3.10, and Django < 5.2 (use ``1.3.3`` for them)
-* fix ``Choices`` with lazy translated displays (``gettext_lazy``) on Django 5.0+: they raised an
-  ``AttributeError`` at import time
-* fix the access by display (``displays``, ``for_display``, ``has_display``) with lazy translated
-  displays, after a change of the active language: the entries were not found, and with
-  ``dict_class=OrderedDict`` even the iteration on ``displays`` failed (issue #45).
-  ``displays`` is now a read-only property
-* ``Django>=5.2`` is now a declared dependency, and ``six`` is not a dependency anymore
-* no more ``pkg_resources``/``setuptools`` at runtime to get the version (``importlib.metadata``
-  instead)
-* doctests work on every supported Python version
-* CI on GitHub Actions instead of Travis CI
-* type hints (``py.typed``, PEP 561), checked with mypy and pyright in strict mode
-* the keyword arguments of the ``Choices`` classes are explicit: ``name``, ``dict_class``,
-  ``mutable``, ``display_transform`` and ``value_transform``. An unknown keyword argument now
-  raises a ``TypeError``: before, it was silently ignored
-* ``extended_choices`` declares ``__all__``
-* fix the documented type of ``*choices`` (issue #53)
-* constants and subset names must be valid Python identifiers, and not keywords, to be usable as
-  attributes: a ``ValueError`` is now raised when the ``Choices`` is defined (issue #52). Before,
-  they were accepted (even an empty constant), but only usable with ``getattr`` or
-  ``choices['...']``
+* add a class syntax to declare choices: ``ChoicesClass``, ``Choice`` and ``Subset`` (#31)
+* add type hints (PEP 561), checked with mypy and pyright
+* ``NamedExtendedChoiceFormField`` accepts a choices class
+* support Django 5.2, 6.0 and 6.1, with Python 3.10 to 3.15
+* remove support for Python 2, Python < 3.10 and Django < 5.2 (use ``1.3.3`` for them)
+* remove the dependency on ``six``, and declare the dependency on ``Django``
+* raise ``TypeError`` for an unknown keyword argument of ``Choices`` (it was ignored)
+* raise ``ValueError`` for a constant or a subset name that is not a valid Python identifier (#52)
+* fix lazy translated displays on Django 5.0+, and after a change of language (#45)
+* tested on GitHub Actions instead of Travis CI
 
 Release *v1.3.3* - ``2019-04-16``
 ---------------------------------
