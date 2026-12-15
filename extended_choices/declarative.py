@@ -1,15 +1,127 @@
-"""Provides a class syntax to declare choices: ``ChoicesClass`` and ``Choice``.
+"""Provides a class syntax to declare choices: ``ChoicesClass``, ``Choice`` and ``Subset``.
 
-Example
--------
+A choices class is a subclass of ``ChoicesClass``. Each ``Choice`` of its body is a choice:
+the name of the attribute is the constant. A ``Subset`` is a subset of these choices.
+
+Declaration
+-----------
 
 >>> class STATES(ChoicesClass):
 ...     ONLINE = Choice(1, 'Online')
 ...     DRAFT = Choice(2, 'Draft')
+...     OFFLINE = Choice(3, 'Offline', icon='off')
+...     NOT_ONLINE = Subset(DRAFT, OFFLINE)
+
+On the class, a constant is its value. It has the attributes of a choice entry:
+
 >>> STATES.ONLINE
 1
 >>> STATES.ONLINE.display
 'Online'
+>>> STATES.ONLINE.constant
+'ONLINE'
+>>> STATES.OFFLINE.icon
+'off'
+
+The class is iterable, as ``Choices``. It gives the ``(value, display)`` tuples:
+
+>>> list(STATES)
+[(1, 'Online'), (2, 'Draft'), (3, 'Offline')]
+>>> len(STATES)
+3
+>>> 2 in STATES
+True
+
+A subset is a ``Choices`` instance:
+
+>>> list(STATES.NOT_ONLINE)
+[(2, 'Draft'), (3, 'Offline')]
+>>> STATES.NOT_ONLINE.constants.keys()
+dict_keys(['DRAFT', 'OFFLINE'])
+
+Access to the choice entries
+----------------------------
+
+>>> STATES.for_value(2).constant
+'DRAFT'
+>>> STATES.for_constant('ONLINE').display
+'Online'
+>>> STATES.for_display('Offline').value
+3
+>>> STATES.has_value(4)
+False
+>>> STATES['OFFLINE']
+3
+
+Automatic values and displays
+-----------------------------
+
+Without a value, the value is computed from the constant, as in ``AutoChoices``.
+Without a display, the display is computed from the constant, as in ``AutoDisplayChoices``:
+
+>>> class PLANETS(ChoicesClass):
+...     EARTH = Choice()
+...     GAS_GIANT = Choice(display='Big one')
+...     MARS = Choice(3)
+>>> list(PLANETS)
+[('earth', 'Earth'), ('gas_giant', 'Big one'), (3, 'Mars')]
+
+Configuration
+-------------
+
+The configuration uses class attributes: ``dict_class``, ``mutable``, ``choices_class``,
+``display_transform`` and ``value_transform``. A transform must be wrapped in ``staticmethod``.
+
+>>> from collections import OrderedDict
+>>> class COLORS(ChoicesClass):
+...     dict_class = OrderedDict
+...     value_transform = staticmethod(str.upper)
+...     RED = Choice()
+>>> COLORS.RED
+'RED'
+>>> type(COLORS.constants).__name__
+'OrderedDict'
+
+Inheritance
+-----------
+
+A subclass copies the choices and the subsets of its parents. Then it adds its own:
+
+>>> class MORE_STATES(STATES):
+...     ARCHIVED = Choice(4, 'Archived')
+...     NOT_DRAFT = Subset(STATES.ONLINE, STATES.OFFLINE, ARCHIVED)
+>>> list(MORE_STATES.NOT_ONLINE)
+[(2, 'Draft'), (3, 'Offline')]
+>>> list(MORE_STATES.NOT_DRAFT)
+[(1, 'Online'), (3, 'Offline'), (4, 'Archived')]
+>>> MORE_STATES.ONLINE == STATES.ONLINE
+True
+>>> STATES.has_constant('ARCHIVED')
+False
+
+Adding choices after the declaration
+------------------------------------
+
+>>> STATES.add_choices('OLD', ARCHIVED=Choice(4, 'Archived'))
+>>> STATES.ARCHIVED
+4
+>>> list(STATES.OLD)
+[(4, 'Archived')]
+>>> STATES.add_subset('PUBLIC', ['ONLINE', 'ARCHIVED'])
+>>> list(STATES.PUBLIC)
+[(1, 'Online'), (4, 'Archived')]
+
+Errors
+------
+
+The checks run when the class is created:
+
+>>> class BAD(ChoicesClass):  # doctest: +IGNORE_EXCEPTION_DETAIL
+...     ONE = Choice(1)
+...     UN = Choice(1)
+Traceback (most recent call last):
+...
+ValueError: You cannot declare two choices with the same value
 
 """
 
@@ -278,6 +390,9 @@ class Choice(Generic[T]):
 
     The name of the attribute is the constant. On the class, the attribute returns the value.
 
+    The attributes ``owner``, ``constant`` (set by ``__set_name__``), ``raw_value``,
+    ``raw_display`` and ``attributes`` keep the arguments as given.
+
     Parameters
     ----------
     value : T, optional
@@ -287,19 +402,6 @@ class Choice(Generic[T]):
         The display of the choice. If ``None``, it is ``display_transform(constant)``.
     **attributes : Any
         The additional attributes of the choice entry.
-
-    Attributes
-    ----------
-    owner : type or None
-        The class where the choice is declared (set by ``__set_name__``).
-    constant : str or None
-        The name of the choice (set by ``__set_name__``).
-    raw_value : Any
-        The value as given, or a marker if not given.
-    raw_display : Any
-        The display as given.
-    attributes : dict
-        The additional attributes.
 
     Raises
     ------
@@ -363,14 +465,16 @@ class Subset:
     *choices : object
         The choices of the subset.
 
-    Attributes
-    ----------
-    owner : type or None
-        The class where the subset is declared (set by ``__set_name__``).
-    name : str or None
-        The name of the subset (set by ``__set_name__``).
-    arguments : tuple
-        The arguments as given.
+    The attributes ``owner`` and ``name`` are set by ``__set_name__``. ``arguments`` keeps the
+    arguments as given.
+
+    Raises
+    ------
+    TypeError
+        When the class is created, if an argument has a wrong type (for example a display).
+    ValueError
+        When the class is created, if an argument is a ``Choice`` of another class, if a
+        constant does not exist in the class, or if a value does not match its constant.
 
     """
 
@@ -703,6 +807,29 @@ class ChoicesClassType(type):
 
 class ChoicesClass(metaclass=ChoicesClassType):
     """Base class to declare choices with a class.
+
+    The choices and the subsets of the parents are copied at the creation of a subclass.
+    A choices class cannot be instantiated.
+
+    Configuration, as class attributes:
+
+    - ``dict_class``: the class of the dicts of the internal ``Choices`` (``dict`` by default).
+    - ``mutable``: if ``False``, ``add_choices`` raises ``RuntimeError`` (``True`` by default).
+    - ``choices_class``: the ``Choices`` class of the internal instance (``Choices`` by default).
+    - ``display_transform``: gives the display from the constant, if a ``Choice`` has no display.
+      Wrap it in ``staticmethod``.
+    - ``value_transform``: gives the value from the constant, if a ``Choice`` has no value.
+      Wrap it in ``staticmethod``.
+    - ``do_not_call_in_templates``: ``True``, so Django templates do not call the class.
+
+    Raises
+    ------
+    TypeError
+        At the creation of a class, if a class keyword argument is given, if a value cannot be
+        subclassed (for example a ``bool``), or if a display is not hashable.
+    ValueError
+        At the creation of a class, if a name is not valid or is already used, if a constant or
+        a value is declared twice, or if a ``Choice`` or a ``Subset`` is reused.
 
     Example
     -------

@@ -20,6 +20,7 @@ Documentation contents
 
    Readme <README>
    Module "extended_choices.choices" <modules/choices>
+   Module "extended_choices.declarative" <modules/declarative>
    Module "extended_choices.fields" <modules/fields>
    Module "extended_choices.helpers" <modules/helpers>
 

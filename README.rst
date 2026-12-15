@@ -464,6 +464,320 @@ If you want, for an entry, force a specific display, you can do it by simply pas
     >>> PLANETS.MARS.display
     'Red planet'
 
+Declare choices with a class
+----------------------------
+
+You can declare choices with a class instead of tuples. The attribute name is the constant:
+
+.. code-block:: python
+
+    from extended_choices import ChoicesClass, Choice, Subset
+
+    class STATES(ChoicesClass):
+        ONLINE = Choice(1, 'Online')
+        DRAFT = Choice(2, _('Draft'))
+        OFFLINE = Choice(3, 'Offline', icon='off')
+        NOT_ONLINE = Subset(DRAFT, OFFLINE)
+
+    class Content(models.Model):
+        title      = models.CharField(max_length=255)
+        state      = models.PositiveSmallIntegerField(choices=STATES, default=STATES.DRAFT)
+
+On the class, a constant is its value, with the same attributes as with ``Choices``:
+
+.. code-block:: python
+
+    >>> STATES.ONLINE
+    1
+    >>> STATES.ONLINE.display
+    'Online'
+    >>> STATES.OFFLINE.icon
+    'off'
+    >>> STATES.for_value(2).constant
+    'DRAFT'
+    >>> list(STATES.NOT_ONLINE)
+    [(2, 'Draft'), (3, 'Offline')]
+
+Type checkers know that ``STATES.ONLINE`` is an ``int`` (with ``Choices``, it is ``Any``).
+See `Known limits`_ below.
+
+``Choice(value, display, **attributes)``:
+
+* ``value`` is optional. Without it, the value is computed from the constant, as in ``AutoChoices``.
+  An explicit ``None`` raises a ``ValueError``: omit the value instead.
+* ``display`` is optional. Without it (or with ``None``), the display is computed from the constant,
+  as in ``AutoDisplayChoices``.
+* The other keyword arguments are the additional attributes of the entry. A name that is used by the
+  entry (``constant``, ``choice``, ``attributes``, ``choice_entry``, ``original_value``,
+  ``creator_type``, a name that starts with ``_``, or a method of ``tuple`` such as ``count``)
+  raises a ``ValueError``.
+
+``Subset(*choices)`` takes the ``Choice`` objects of the same body, or the constant names as strings.
+
+The class is checked when it is created. For example, it raises a ``ValueError`` for a constant or a
+value that is used twice, and for a name that is already an attribute of the class (``values``,
+``for_value``, ``mutable``...).
+
+Configuration
+'''''''''''''
+
+Set these attributes in the body of the class. Subclasses inherit them.
+
++-----------------------+-----------------------------------------------+---------------------------------------------+
+| Attribute             | Default                                       | Equivalent with ``Choices``                 |
++=======================+===============================================+=============================================+
+| ``dict_class``        | ``dict``                                      | ``Choices(..., dict_class=...)``,           |
+|                       |                                               | ``OrderedChoices``                          |
++-----------------------+-----------------------------------------------+---------------------------------------------+
+| ``display_transform`` | ``'CHAOTIC_GOOD'`` gives ``'Chaotic good'``   | ``AutoDisplayChoices(display_transform=)``  |
++-----------------------+-----------------------------------------------+---------------------------------------------+
+| ``value_transform``   | ``'CHAOTIC_GOOD'`` gives ``'chaotic_good'``   | ``AutoChoices(value_transform=...)``        |
++-----------------------+-----------------------------------------------+---------------------------------------------+
+| ``mutable``           | ``True``                                      | ``Choices(..., mutable=...)``               |
++-----------------------+-----------------------------------------------+---------------------------------------------+
+| ``choices_class``     | ``Choices``                                   | a subclass of ``Choices``, for example with |
+|                       |                                               | another ``ChoiceEntryClass``                |
++-----------------------+-----------------------------------------------+---------------------------------------------+
+
+Wrap a transform function in ``staticmethod``. Use a ``def`` function, not a ``lambda``
+(pyright reports a ``lambda``):
+
+.. code-block:: python
+
+    from collections import OrderedDict
+
+    def upper(constant):
+        return constant.upper()
+
+    class COLORS(ChoicesClass):
+        dict_class = OrderedDict
+        value_transform = staticmethod(upper)
+
+        RED = Choice()  # the value is 'RED', the display is 'Red'
+        GREEN = Choice(display='Green!')
+
+* ``choices_class = OrderedChoices`` alone does not give an ``OrderedDict``: set ``dict_class`` too.
+* The class calls ``choices_class`` with entries that are already complete. So the transforms of an
+  ``AutoChoices`` used as ``choices_class`` have no effect.
+* ``dict_class`` and ``choices_class`` are read when the class is created. ``mutable`` is read at each
+  ``add_choices``. The transforms are read at the creation, and at each ``add_choices``.
+* ``mutable`` only protects ``add_choices``. The internal instance is never mutable (see
+  `Edge cases`_).
+
+Subsets
+'''''''
+
+A ``Subset`` is a ``Choices`` instance that is not mutable. The arguments of ``Subset`` are read in this
+order:
+
+#. a ``Choice`` object of the same body;
+#. a constant or a value of an entry, for example ``Parent.ONLINE`` or ``Parent.ONLINE.constant``
+   (a display raises a ``TypeError``);
+#. a string: a constant name, for example the name of an inherited choice.
+
+The subset keeps the order of the arguments. A constant must exist in the class
+(``ValueError`` otherwise).
+
+Inheritance
+'''''''''''
+
+A subclass copies the choices and the subsets of its parents, as they are when the subclass is
+created. Then it adds the choices and the subsets of its own body:
+
+.. code-block:: python
+
+    class MORE_STATES(STATES):
+        ARCHIVED = Choice(4, 'Archived')
+        NOT_ONLINE = Subset('DRAFT', 'OFFLINE', ARCHIVED)
+
+    >>> MORE_STATES.ONLINE == STATES.ONLINE
+    True
+    >>> MORE_STATES.for_constant('ONLINE') is STATES.for_constant('ONLINE')
+    False
+    >>> MORE_STATES.has_constant('ARCHIVED'), STATES.has_constant('ARCHIVED')
+    (True, False)
+
+* The order is: the choices of the first parent, then the new choices of the next parents, then the
+  choices of the body.
+* The copy keeps the value and the display computed in the parent. The transforms of the subclass
+  apply only to the choices of its body.
+* A later change of a parent (``add_choices``) is not copied.
+* With several parents, a constant that comes from many parents is taken once if it is the same
+  in all of them. Otherwise it is a ``ValueError``.
+* A ``Choice`` or a ``Subset`` in the body cannot use the name of an inherited constant or of an
+  inherited subset, except that a ``Subset`` can replace an inherited subset.
+* ``mutable = False`` in a parent does not stop a subclass from declaring choices in its body.
+  The subclass inherits ``mutable = False``, so its ``add_choices`` raises.
+* A class without any choice is valid. It can be a base class that holds a configuration.
+
+Add choices and subsets after the declaration
+'''''''''''''''''''''''''''''''''''''''''''''
+
+.. code-block:: python
+
+    >>> STATES.add_choices('OLD', ARCHIVED=Choice(4, 'Archived'))
+    >>> STATES.ARCHIVED
+    4
+    >>> list(STATES.OLD)
+    [(4, 'Archived')]
+    >>> STATES.add_subset('PUBLIC', ['ONLINE', 'ARCHIVED'])
+
+* ``add_choices(subset_name=None, /, **choices)``: the values are ``Choice`` objects (not tuples).
+  The subset name is positional only, so a constant can have any valid name.
+  All the checks run before any change.
+* ``add_choices`` raises ``TypeError`` on ``ChoicesClass`` itself, and ``RuntimeError`` if ``mutable``
+  is ``False``.
+* ``add_subset(name, constants)`` works also if ``mutable`` is ``False``, as with ``Choices``.
+* For data computed at run time (``Choices(*generated_tuples)``), create an empty class, then call
+  ``add_choices(**{constant: Choice(value, display) for ...})``.
+
+Difference with ``Choices``
+'''''''''''''''''''''''''''
+
+A choices class is a class, not a list. Everything of ``Choices`` still works, or has an equivalent:
+
++--------------------------------------------------+----------------------------------------------------------+
+| ``Choices``                                      | Class syntax                                             |
++==================================================+==========================================================+
+| ``Choices(('ONLINE', 1, 'Online'), ...)``        | ``ONLINE = Choice(1, 'Online')``                         |
++--------------------------------------------------+----------------------------------------------------------+
+| 4th tuple entry: attributes dict                 | ``Choice(1, 'Online', icon='on')``                       |
++--------------------------------------------------+----------------------------------------------------------+
+| ``STATES.ONLINE`` (value), ``STATES['ONLINE']``, | same                                                     |
+| ``STATES['SUBSET']``                             |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``STATES.ONLINE.display``, ``.constant``,        | same at runtime (see `Known limits`_)                    |
+| ``.choice_entry``, chained attributes            |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``choices=STATES``, ``STATES.choices``           | same                                                     |
++--------------------------------------------------+----------------------------------------------------------+
+| ``for_*``, ``has_*``, ``in``, iteration,         | same                                                     |
+| ``len``, ``STATES[0]``                           |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``STATES == ((1, 'Online'), ...)``               | ``STATES.as_choices == ...``                             |
++--------------------------------------------------+----------------------------------------------------------+
+| ``bool(STATES)`` is ``False`` without choices    | always ``True`` (it is a class)                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``repr(STATES)`` (the list ``repr``)             | the class ``repr``. ``repr(STATES.as_choices)`` gives    |
+|                                                  | the list ``repr``                                        |
++--------------------------------------------------+----------------------------------------------------------+
+| ``Choices(*generated_tuples)``                   | ``add_choices(**{...})`` on an empty class, or           |
+|                                                  | ``types.new_class``                                      |
++--------------------------------------------------+----------------------------------------------------------+
+| ``isinstance(STATES, list)``, list methods, list | ``STATES.as_choices``, or ``list(STATES)``               |
+| operators (``BLANK_CHOICE_DASH + STATES``)       | (``BLANK_CHOICE_DASH + list(STATES)``)                   |
++--------------------------------------------------+----------------------------------------------------------+
+| ``entries``, ``constants``, ``values``,          | same                                                     |
+| ``displays``, ``subsets``                        |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``dict_class=OrderedDict``, ``OrderedChoices``   | ``dict_class = OrderedDict`` in the body                 |
++--------------------------------------------------+----------------------------------------------------------+
+| ``mutable=False``                                | ``mutable = False`` in the body                          |
++--------------------------------------------------+----------------------------------------------------------+
+| subset name as first argument, or ``name=``      | ``NAME = Subset(...)``                                   |
++--------------------------------------------------+----------------------------------------------------------+
+| ``add_subset(name, constants)``                  | same                                                     |
++--------------------------------------------------+----------------------------------------------------------+
+| ``extract_subset(*constants)``                   | same                                                     |
++--------------------------------------------------+----------------------------------------------------------+
+| ``add_choices('SUBSET', *tuples)`` or            | ``add_choices('SUBSET', NEW=Choice(...))``               |
+| ``add_choices(*tuples, name='SUBSET')``          |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``AutoDisplayChoices(('BAD', 10), ...)``         | ``BAD = Choice(10)`` (add ``dict_class = OrderedDict``   |
+|                                                  | for the same dict type: ``AutoDisplayChoices`` uses      |
+|                                                  | ``OrderedDict`` by default)                              |
++--------------------------------------------------+----------------------------------------------------------+
+| ``AutoChoices('BAD', ...)``                      | ``BAD = Choice()`` (same remark on ``dict_class``)       |
++--------------------------------------------------+----------------------------------------------------------+
+| ``AutoChoices(('GOOD', None, 'Yeah'))``          | ``GOOD = Choice(display='Yeah')``                        |
++--------------------------------------------------+----------------------------------------------------------+
+| ``display_transform=``, ``value_transform=``     | class attribute in the body (``staticmethod``)           |
+| (argument or class attribute)                    |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| custom ``ChoiceEntryClass`` (subclass of         | ``choices_class = MyChoices`` in the body (set           |
+| ``Choices``)                                     | ``dict_class`` too)                                      |
++--------------------------------------------------+----------------------------------------------------------+
+| a ``ChoiceEntry`` passed to ``Choices(...)`` or  | no equivalent: declare a ``Choice`` with the same        |
+| ``add_choices``                                  | value, display and attributes                            |
++--------------------------------------------------+----------------------------------------------------------+
+| ``NamedExtendedChoiceFormField(STATES)``         | same                                                     |
++--------------------------------------------------+----------------------------------------------------------+
+| lazy displays, pickling of values and entries    | same                                                     |
++--------------------------------------------------+----------------------------------------------------------+
+| ``copy(STATES)`` (a new list)                    | ``STATES`` itself (a class)                              |
++--------------------------------------------------+----------------------------------------------------------+
+| templates                                        | same (``do_not_call_in_templates``)                      |
++--------------------------------------------------+----------------------------------------------------------+
+| subclass of ``Choices`` with new methods         | subclass of ``ChoicesClass`` with class methods          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``add_subset`` on a ``Choices`` that is not      | same (it works)                                          |
+| mutable                                          |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``STATES['constants']``, or any attribute name   | ``KeyError``: only constants and subsets are keys. Use   |
+| as a key                                         | the attribute (``STATES.constants``)                     |
++--------------------------------------------------+----------------------------------------------------------+
+| pickling of a ``Choices`` instance (by value)    | the class is pickled by reference: it must be            |
+|                                                  | importable. A class built in a function or with          |
+|                                                  | ``types.new_class``, or choices added at run time, do    |
+|                                                  | not cross processes. ``pickle.dumps(STATES.as_choices)`` |
+|                                                  | pickles the data by value                                |
++--------------------------------------------------+----------------------------------------------------------+
+| ``STATES.ChoiceEntryClass``                      | ``STATES.as_choices.ChoiceEntryClass``                   |
++--------------------------------------------------+----------------------------------------------------------+
+| constant names ``mutable``, ``as_choices``,      | refused (``ValueError``): they are attributes of the     |
+| ``choices_class``, ``do_not_call_in_templates``, | class or of its metaclass                                |
+| ``display_transform``, ``value_transform``,      |                                                          |
+| ``mro``, names that start with ``__``, and other |                                                          |
+| names of the class accepted                      |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+| ``bool`` values refused (``TypeError``)          | same                                                     |
++--------------------------------------------------+----------------------------------------------------------+
+| attribute names ``count``, ``index``, names that | refused (``ValueError``)                                 |
+| start with ``_``, ``choice``, ``attributes``,    |                                                          |
+| ``choice_entry``, ``original_value``,            |                                                          |
+| ``creator_type`` accepted (they break the entry  |                                                          |
+| or the value)                                    |                                                          |
++--------------------------------------------------+----------------------------------------------------------+
+
+Known limits
+''''''''''''
+
+Type checkers (mypy and pyright, in strict mode) infer ``STATES.ONLINE`` as an ``int`` for
+``Choice(1, ...)``, and as a ``str`` for ``Choice()``. The subsets are ``Choices``. But:
+
+* ``STATES.ONLINE.display`` works at runtime, but type checkers reject it: the value is typed ``int``,
+  and Python has no intersection type. The typed way is ``STATES.for_constant('ONLINE').display``.
+* The additional attributes are typed ``Any``.
+* A ``value_transform`` that does not return a ``str`` gives a wrong type for ``Choice()``. Give the
+  type: ``Choice[int]()``.
+* The constants and the subsets added with ``add_choices`` and ``add_subset`` are unknown to type
+  checkers. Use ``STATES['ARCHIVED']`` or ``STATES.for_constant('ARCHIVED')``.
+* A transform function assigned without ``staticmethod`` is an error in mypy (pyright accepts it).
+  A ``def`` transform in the body without ``@staticmethod`` is an error in both checkers.
+  A ``staticmethod(lambda ...)`` is an error in pyright.
+* The subsets and ``as_choices`` are typed ``Choices``, even with a custom ``choices_class``.
+* The arguments of ``Subset`` are not checked by type checkers.
+
+Edge cases
+''''''''''
+
+* ``STATES.as_choices`` is the internal ``Choices`` instance. Use it read only. It is not protected:
+  ``add_subset``, ``append``, ``sort``, ``clear``, ``__setitem__`` and ``setattr`` on it work, and
+  change the state of the class. Only its ``add_choices`` raises ``RuntimeError``.
+* There is no guard on ``setattr`` and ``delattr`` on the class: ``STATES.ONLINE = 5`` and
+  ``del STATES.ONLINE`` replace or remove the choice without an error. This is not supported.
+* If the ``__init_subclass__`` of a parent raises, the class is not created and its ``Choice`` objects
+  can be used again. The other effects of this ``__init_subclass__`` (for example a registry) are
+  not undone.
+* In the ``__init_subclass__`` of a parent, the choices API of the new class (``for_value``,
+  ``STATES.choices``...) raises ``RuntimeError``: the class is not ready yet.
+* With a normal base class that holds a ``Choice`` (for example ``Normal.X = Choice(1)``), the body of
+  a choices class cannot use the name ``X`` (``TypeError``), and ``Child.X`` raises ``AttributeError``.
+* A name of a method of the type of the value (for example ``title`` or ``upper`` for a ``str``) is
+  accepted as an attribute name. The attribute hides the method on the value.
+* A custom ``choices_class`` that raises in ``_convert_choices`` can leave ``add_choices`` half done.
+  With the built-in ``Choices`` classes, ``add_choices`` changes nothing if it fails.
+
 Notes
 -----
 
@@ -515,6 +829,9 @@ Some parts of the library are dynamic, so their types are not precise:
   ``STATES.NOT_ONLINE``). Type checkers accept them, with the type ``Any``.
 * The ``constant`` attribute of a ``ChoiceEntry`` is a ``str``. Its ``value`` and ``display``
   attributes, and its additional attributes, have the type ``Any``.
+* With the class syntax (``ChoicesClass``), the constants have the type of their value:
+  ``STATES.ONLINE`` is an ``int`` for ``Choice(1, ...)``. See "Known limits" in
+  `Declare choices with a class`_.
 
 A subset has the type of the ``Choices`` it comes from: ``extract_subset`` called on an
 ``AutoChoices`` instance returns an ``AutoChoices`` instance.
