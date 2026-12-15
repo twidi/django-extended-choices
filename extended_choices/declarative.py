@@ -178,6 +178,61 @@ def _resolve_subset_argument(argument: object, cls: type, values: Mapping[str, A
     raise TypeError('%r is not a constant, a value or a choice' % (argument,))
 
 
+def _inherited(bases: tuple[type, ...]) -> tuple[list[ChoiceEntry], dict[str, list[str] | None]]:
+    """Return the choice entries and the subsets that a new class copies from its bases.
+
+    The bases that are choices classes are read in the order of ``bases``, in their internal
+    ``Choices``.
+
+    Parameters
+    ----------
+    bases : tuple
+        The bases of the class that is created.
+
+    Returns
+    -------
+    tuple
+        The ``(entries, subsets)`` tuple. ``entries`` is the list of the entries of the bases,
+        in the order of first occurrence. ``subsets`` gives the list of the constants of each
+        subset, by name, in the order of first occurrence. The list is ``None`` if the bases
+        do not agree on it (a conflict).
+
+    Raises
+    ------
+    ValueError
+        If the bases do not agree on a constant, or if a name is a constant in one base and a
+        subset in another one.
+
+    """
+    entries: dict[str, ChoiceEntry] = {}
+    subsets: dict[str, list[str] | None] = {}
+    for base in bases:
+        if not isinstance(base, ChoicesClassType):
+            continue
+        internal = _get_internal(base)
+        for entry in internal.entries:
+            constant = str(entry.constant)
+            if constant in subsets:
+                raise ValueError('"%s" is a constant in one parent class and a subset in another one' % constant)
+            if constant in entries:
+                known = entries[constant]
+                if (known.constant, known.value, known.display, known.attributes) != (
+                        entry.constant, entry.value, entry.display, entry.attributes):
+                    raise ValueError('"%s" is defined differently in the parent classes' % constant)
+                continue
+            entries[constant] = entry
+        for subset_name in internal.subsets:
+            if subset_name in entries:
+                raise ValueError('"%s" is a constant in one parent class and a subset in another one' % subset_name)
+            subset = cast(Choices, getattr(internal, subset_name))
+            constants = [str(entry.constant) for entry in subset.entries]
+            if subset_name not in subsets:
+                subsets[subset_name] = constants
+            elif subsets[subset_name] != constants:
+                subsets[subset_name] = None
+    return list(entries.values()), subsets
+
+
 class Choice(Generic[T]):
     """Declare a choice in the body of a choices class.
 
@@ -384,15 +439,27 @@ class ChoicesClassType(type):
         }
         unowned = [descriptor for descriptor in descriptors.values() if descriptor.owner is None]
 
+        # 3. The inherited names: the constants and the subsets copied from the bases.
+        inherited_entries, inherited_subsets = _inherited(bases)
+        inherited_constants = {str(entry.constant) for entry in inherited_entries}
+        for subset_name, constants in inherited_subsets.items():
+            if constants is None and not isinstance(descriptors.get(subset_name), Subset):
+                raise ValueError('The subset "%s" has different constants in the parent classes of %s: '
+                                 'replace it in the body' % (subset_name, name))
+
         # 4. The names of the body.
         stripped_name = name.lstrip('_')
         # Python mangles "__X" to "_<name without leading underscores>__X" (not when this name is empty).
         mangled_prefix = '_%s__' % stripped_name if stripped_name else '__'
-        for key in descriptors:
+        for key, descriptor in descriptors.items():
             if not _is_valid_attribute_name(key):
                 raise ValueError('"%s" in %s is not a valid Python identifier, or is a keyword' % (key, name))
             if key.startswith('__') or key.startswith(mangled_prefix):
                 raise ValueError('"%s" in %s starts with two underscores (Python mangles such a name)' % (key, name))
+            if key in inherited_constants or (key in inherited_subsets and isinstance(descriptor, Choice)):
+                raise ValueError('"%s" in %s is already defined in a parent class' % (key, name))
+            if key in inherited_subsets:
+                continue  # A ``Subset`` that replaces an inherited subset.
             if any(hasattr(base, key) for base in bases):
                 raise ValueError('"%s" in %s is already an attribute of a base class' % (key, name))
         for key in namespace:
@@ -402,6 +469,8 @@ class ChoicesClassType(type):
                 raise ValueError('"%s" in %s is a property of the metaclass, it cannot be set' % (key, name))
             if key == '_internal_choices':
                 raise ValueError('"%s" in %s is a reserved name' % (key, name))
+            if key in inherited_constants or key in inherited_subsets:
+                raise ValueError('"%s" in %s is already defined in a parent class' % (key, name))
         names_by_id: dict[int, str] = {}
         for key, descriptor in descriptors.items():
             if id(descriptor) in names_by_id:
@@ -418,11 +487,26 @@ class ChoicesClassType(type):
                     raise ValueError('"%s" in %s is already used as "%s" in %r'
                                      % (key, name, _saved_name(descriptor), descriptor.owner))
 
+            # The names of the new class: the inherited names first, then the new body names.
+            all_names = [str(entry.constant) for entry in inherited_entries]
+            all_names += inherited_subsets
+            all_names += [key for key in descriptors if key not in inherited_subsets]
+
             probe = config.choices_class(dict_class=config.dict_class, mutable=False)
-            for key in descriptors:
+            for key in all_names:
                 if hasattr(probe, key):
                     raise ValueError('"%s" in %s is an attribute of the choices_class %s'
                                      % (key, name, config.choices_class.__name__))
+
+            # Inherited names hidden by another base: the first class of the MRO with the name
+            # must hold a ``Choice`` or a ``Subset``.
+            for key in all_names:
+                for klass in cls.__mro__:
+                    if key in klass.__dict__:
+                        if not isinstance(klass.__dict__[key], (Choice, Subset)):
+                            raise ValueError('"%s" in %s is hidden by the attribute "%s" of %s'
+                                             % (key, name, key, klass.__name__))
+                        break
 
             choices: dict[str, Choice[Any]] = {}
             subsets: dict[str, Subset] = {}
@@ -433,7 +517,9 @@ class ChoicesClassType(type):
                     subsets[key] = descriptor
 
             # Values and displays, read with the configuration of the new class.
-            values: dict[str, Any] = {}
+            values: dict[str, Any] = {
+                str(entry.constant): entry.value.original_value for entry in inherited_entries
+            }
             displays: dict[str, Any] = {}
             for constant, choice in choices.items():
                 values[constant], displays[constant] = _compute_value_and_display(config, choice, constant)
@@ -444,7 +530,17 @@ class ChoicesClassType(type):
                 for subset_name, subset in subsets.items()
             }
 
+            # The copied entries first, rebuilt with the configuration of the new class.
             entries = [
+                _build_entry(
+                    config.choices_class.ChoiceEntryClass,
+                    str(entry.constant),
+                    entry.value.original_value,
+                    entry.display.original_value,
+                    entry.attributes,
+                )
+                for entry in inherited_entries
+            ] + [
                 _build_entry(
                     config.choices_class.ChoiceEntryClass,
                     constant,
@@ -458,7 +554,17 @@ class ChoicesClassType(type):
             internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
             type.__setattr__(cls, '_internal_choices', internal)
 
-            for subset_name, constants in subset_constants.items():
+            # The inherited subsets first (a body subset that replaces one keeps its position),
+            # then the new body subsets.
+            all_subsets: dict[str, list[str]] = {}
+            for subset_name, constants in inherited_subsets.items():
+                if subset_name in subset_constants:
+                    all_subsets[subset_name] = subset_constants[subset_name]
+                elif constants is not None:
+                    all_subsets[subset_name] = constants
+            all_subsets.update(subset_constants)
+
+            for subset_name, constants in all_subsets.items():
                 for constant in constants:
                     if not internal.has_constant(constant):
                         raise ValueError('"%s" in the subset "%s" is not a constant of %s'

@@ -509,5 +509,189 @@ class ValidationTestCase(unittest.TestCase):
             Normal.S
 
 
+class PARENT(ChoicesClass):
+    A = Choice(1, 'a', icon='i')
+    B = Choice(2, 'b')
+    S = Subset(A)
+
+
+class InheritanceTestCase(unittest.TestCase):
+
+    def test_child_copies_the_parent(self):
+        class Child(PARENT):
+            C = Choice(3, 'c')
+        self.assertEqual(list(Child), [(1, 'a'), (2, 'b'), (3, 'c')])
+        self.assertEqual(Child.A, 1)
+        self.assertEqual(Child.A.icon, 'i')
+        self.assertEqual(list(Child.S), [(1, 'a')])
+        self.assertEqual(Child.subsets, ['S'])
+        self.assertIsNot(Child.for_constant('A'), PARENT.for_constant('A'))
+        self.assertEqual(Child.for_constant('A'), PARENT.for_constant('A'))
+        self.assertEqual(len(PARENT), 2)
+        self.assertIs(type(Child.A.original_value), int)
+
+    def test_child_configuration_applies_to_its_body_only(self):
+        class Parent(ChoicesClass):
+            X = Choice()
+
+        class Child(Parent):
+            value_transform = staticmethod(upper)
+            dict_class = OrderedDict
+            Y = Choice()
+        self.assertEqual(Child.X, 'x')
+        self.assertEqual(Child.Y, 'Y')
+        self.assertIsInstance(Child.constants, OrderedDict)
+        self.assertEqual(list(Child.constants), ['X', 'Y'])
+
+    def test_redeclarations(self):
+        refused = [{'A': Choice(9, 'z')}, {'S': Choice(9, 'z')}, {'A': Subset('B')},
+                   {'A': 5}, {'S': 5}]
+        for namespace in refused:
+            with self.subTest(namespace=namespace), self.assertRaises(ValueError):
+                make_class(namespace, bases=(PARENT,))
+        with self.assertRaisesRegex(ValueError, 'already defined in a parent class'):
+            make_class({'A': Choice(9, 'z')}, bases=(PARENT,))
+
+        class Child(PARENT):
+            C = Choice(3, 'c')
+            NEW = Subset(C)
+            S = Subset('A', C)
+        self.assertEqual(list(Child.S), [(1, 'a'), (3, 'c')])
+        self.assertEqual(Child.subsets, ['S', 'NEW'])
+        self.assertEqual(list(PARENT.S), [(1, 'a')])
+
+    def test_subset_of_inherited_choices(self):
+        class Child(PARENT):
+            C = Choice(3, 'c')
+            WITH_PARENT = Subset(PARENT.B, 'A', C)
+        self.assertEqual(list(Child.WITH_PARENT), [(2, 'b'), (1, 'a'), (3, 'c')])
+
+    def test_duplicate_value_with_the_parent(self):
+        with self.assertRaises(ValueError):
+            class Child(PARENT):
+                Z = Choice(1, 'z')
+
+    def test_multiple_inheritance_and_diamond(self):
+        class Top(ChoicesClass):
+            A = Choice(1, 'a')
+            S = Subset(A)
+
+        class Left(Top):
+            B = Choice(2, 'b')
+
+        class Right(Top):
+            C = Choice(3, 'c')
+
+        class Bottom(Left, Right):
+            D = Choice(4, 'd')
+        self.assertEqual(list(Bottom), [(1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')])
+        self.assertEqual(Bottom.subsets, ['S'])
+
+    def test_conflicts_between_parents(self):
+        class P1(ChoicesClass):
+            A = Choice(1, 'a')
+            S = Subset(A)
+
+        class P2(ChoicesClass):
+            A = Choice(9, 'a')
+
+        class P3(ChoicesClass):
+            A = Choice(1, 'a')
+            B = Choice(2, 'b')
+            S = Subset(B)
+
+        class P4(ChoicesClass):
+            S = Choice(7, 's')
+
+        class P5(ChoicesClass):
+            A = Choice(1, 'a')
+            B = Choice(2, 'b')
+            S = Subset(B, A)
+
+        class P6(ChoicesClass):
+            A = Choice(1, 'a')
+            B = Choice(2, 'b')
+            S = Subset(A, B)
+        with self.assertRaises(ValueError):
+            class X5(P5, P6):
+                pass
+
+        class P7(ChoicesClass):
+            A = Choice(1, 'other')
+
+        class P8(ChoicesClass):
+            A = Choice(1, 'a', icon='x')
+        for other_parent in (P7, P8):
+            with self.subTest(other_parent=other_parent), self.assertRaises(ValueError):
+                make_class({}, bases=(P1, other_parent))
+        with self.assertRaises(ValueError):
+            class X1(P1, P2):
+                pass
+        with self.assertRaises(ValueError):
+            class X2(P1, P3):
+                pass
+
+        class X3(P1, P3):
+            NEW = Subset('A')
+            S = Subset('A', 'B')
+        self.assertEqual(list(X3.S), [(1, 'a'), (2, 'b')])
+        self.assertEqual(X3.subsets, ['S', 'NEW'])  # the replaced subset keeps its inherited position
+        with self.assertRaisesRegex(ValueError, 'is a constant in one parent class and a subset in another one'):
+            class X4(P1, P4):
+                pass
+
+    def test_inherited_names_hidden_by_another_base(self):
+        class Mixin:
+            X = 'attr'
+
+        class Base(ChoicesClass):
+            X = Choice(1, 'x')
+        with self.assertRaises(ValueError):
+            class Hidden(Mixin, Base):
+                pass
+
+        class NotHidden(Base, Mixin):
+            pass
+        self.assertEqual(NotHidden.X, 1)
+
+    def test_names_of_a_new_choices_class_are_checked_for_inherited_names(self):
+        class WithMethodB(Choices):
+            def B(self):
+                return 'method'
+        with self.assertRaisesRegex(ValueError, 'is an attribute of the choices_class'):
+            class Child(PARENT):
+                choices_class = WithMethodB
+
+    def test_immutable_parent(self):
+        class Frozen(ChoicesClass):
+            mutable = False
+            A = Choice(1, 'a')
+
+        class Sub(Frozen):
+            B = Choice(2, 'b')
+        self.assertEqual(list(Sub), [(1, 'a'), (2, 'b')])
+        self.assertIs(Sub.mutable, False)
+
+    def test_empty_base_with_configuration(self):
+        class Base(ChoicesClass):
+            display_transform = staticmethod(upper)
+
+        class Used(Base):
+            FOO = Choice(1)
+        self.assertEqual(Used.for_constant('FOO').display, 'FOO')
+
+    def test_class_methods_in_body_work_on_subclasses(self):
+        class Base(ChoicesClass):
+            A = Choice(1, 'a')
+
+            @classmethod
+            def without_first(cls) -> Choices:
+                return cls.extract_subset(*[c for c in cls.constants if c != 'A'])
+
+        class Child(Base):
+            B = Choice(2, 'b')
+        self.assertEqual(list(Child.without_first()), [(2, 'b')])
+
+
 if __name__ == '__main__':
     unittest.main()
