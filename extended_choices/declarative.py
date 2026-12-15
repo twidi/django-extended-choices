@@ -15,7 +15,7 @@ Example
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, cast, overload
 
 from .choices import (
@@ -195,6 +195,79 @@ class ChoicesClassType(type):
         type.__setattr__(cls, '_internal_choices', internal)
         return cls
 
+    def __iter__(cls) -> Iterator[tuple[Any, Any]]:
+        """Iterate over the ``(value, display)`` tuples, in the order of declaration."""
+        return iter(_get_internal(cls))
+
+    def __len__(cls) -> int:
+        """Return the number of choices."""
+        return len(_get_internal(cls))
+
+    def __contains__(cls, item: object) -> bool:
+        """Tell if ``item`` is a value of the choices (as ``Choices`` does)."""
+        return item in _get_internal(cls)
+
+    def __bool__(cls) -> bool:
+        """Always ``True``, even for a class without choice."""
+        return True
+
+    @overload
+    def __getitem__(cls, key: int) -> tuple[Any, Any]: ...
+
+    @overload
+    def __getitem__(cls, key: str) -> Any: ...
+
+    def __getitem__(cls, key: int | str) -> Any:
+        """Return a ``(value, display)`` tuple by index, or a constant (or subset) by name.
+
+        Raises
+        ------
+        KeyError
+            If the name is not a constant nor a subset.
+
+        """
+        internal = _get_internal(cls)
+        if isinstance(key, str):
+            if internal.has_constant(key) or key in internal.subsets:
+                return getattr(internal, key)
+            raise KeyError(key)
+        return internal[key]
+
+    @property
+    def choices(cls) -> tuple[tuple[Any, Any], ...]:
+        """The ``(value, display)`` tuples, as expected by Django."""
+        return _get_internal(cls).choices
+
+    @property
+    def entries(cls) -> list[ChoiceEntry]:
+        """The list of choice entries."""
+        return _get_internal(cls).entries
+
+    @property
+    def constants(cls) -> dict[str, ChoiceEntry]:
+        """The entries by constant."""
+        return _get_internal(cls).constants
+
+    @property
+    def values(cls) -> dict[Any, ChoiceEntry]:
+        """The entries by value."""
+        return _get_internal(cls).values
+
+    @property
+    def displays(cls) -> dict[Any, ChoiceEntry]:
+        """The entries by display."""
+        return _get_internal(cls).displays
+
+    @property
+    def subsets(cls) -> list[str]:
+        """The names of the saved subsets."""
+        return _get_internal(cls).subsets
+
+    @property
+    def as_choices(cls) -> Choices:
+        """The internal ``Choices`` instance."""
+        return _get_internal(cls)
+
 
 class ChoicesClass(metaclass=ChoicesClassType):
     """Base class to declare choices with a class.
@@ -218,3 +291,38 @@ class ChoicesClass(metaclass=ChoicesClassType):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         raise TypeError('%s cannot be instantiated' % type(self).__name__)
+
+    @classmethod
+    def for_constant(cls, constant: str) -> ChoiceEntry:
+        """Return the entry for a constant. Raise ``KeyError`` if unknown."""
+        return _get_internal(cls).for_constant(constant)
+
+    @classmethod
+    def for_value(cls, value: Any) -> ChoiceEntry:
+        """Return the entry for a value. Raise ``KeyError`` if unknown."""
+        return _get_internal(cls).for_value(value)
+
+    @classmethod
+    def for_display(cls, display: Any) -> ChoiceEntry:
+        """Return the entry for a display. Raise ``KeyError`` if unknown."""
+        return _get_internal(cls).for_display(display)
+
+    @classmethod
+    def has_constant(cls, constant: str) -> bool:
+        """Tell if the constant exists."""
+        return _get_internal(cls).has_constant(constant)
+
+    @classmethod
+    def has_value(cls, value: Any) -> bool:
+        """Tell if the value exists."""
+        return _get_internal(cls).has_value(value)
+
+    @classmethod
+    def has_display(cls, display: Any) -> bool:
+        """Tell if the display exists."""
+        return _get_internal(cls).has_display(display)
+
+    @classmethod
+    def extract_subset(cls, *constants: str) -> Choices:
+        """Return a new ``Choices`` with only the given constants, without saving it as a subset."""
+        return _get_internal(cls).extract_subset(*constants)

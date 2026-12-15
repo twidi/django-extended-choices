@@ -1,6 +1,7 @@
 """Tests for the class syntax of ``extended_choices`` (``extended_choices.declarative``)."""
 
 import unittest
+from copy import copy, deepcopy
 
 from django.conf import settings
 
@@ -73,3 +74,80 @@ class DeclarationTestCase(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AccessTestCase(unittest.TestCase):
+
+    def test_iteration_length_and_membership(self):
+        self.assertEqual(list(STATES), [(1, 'Online'), (2, 'Draft'), (3, 'Offline')])
+        self.assertEqual(len(STATES), 3)
+        self.assertIn(1, STATES)
+        self.assertNotIn(4, STATES)
+
+    def test_item_access(self):
+        self.assertEqual(STATES[0], (1, 'Online'))
+        self.assertEqual(STATES['ONLINE'], 1)
+        for key in ('MISSING', 'constants', 'for_value'):
+            with self.subTest(key=key), self.assertRaises(KeyError):
+                STATES[key]
+
+    def test_bool_repr_hash_and_equality(self):
+        class Empty(ChoicesClass):
+            pass
+        self.assertIs(bool(Empty), True)
+        self.assertTrue(repr(STATES).startswith("<class '"))
+        self.assertEqual(hash(STATES), hash(STATES))
+        self.assertNotEqual(STATES, ((1, 'Online'), (2, 'Draft'), (3, 'Offline')))
+        self.assertEqual(STATES.as_choices, [(1, 'Online'), (2, 'Draft'), (3, 'Offline')])
+        self.assertEqual(STATES.choices, ((1, 'Online'), (2, 'Draft'), (3, 'Offline')))
+        self.assertNotEqual(STATES.choices, list(STATES))
+
+    def test_properties(self):
+        self.assertIsInstance(STATES.as_choices, Choices)
+        self.assertIs(STATES.as_choices, STATES.__dict__['_internal_choices'])
+        self.assertEqual([e.constant for e in STATES.entries], ['ONLINE', 'DRAFT', 'OFFLINE'])
+        self.assertEqual(list(STATES.constants), ['ONLINE', 'DRAFT', 'OFFLINE'])
+        self.assertEqual(list(STATES.values), [1, 2, 3])
+        self.assertEqual(list(STATES.displays), ['Online', 'Draft', 'Offline'])
+        self.assertEqual(STATES.subsets, [])
+
+    def test_for_and_has_methods(self):
+        self.assertEqual(STATES.for_constant('ONLINE').value, 1)
+        self.assertEqual(STATES.for_value(2).constant, 'DRAFT')
+        self.assertEqual(STATES.for_display('Offline').icon, 'off')
+        self.assertTrue(STATES.has_constant('ONLINE'))
+        self.assertFalse(STATES.has_constant('MISSING'))
+        self.assertTrue(STATES.has_value(3))
+        self.assertFalse(STATES.has_value(9))
+        self.assertTrue(STATES.has_display('Draft'))
+        with self.assertRaises(KeyError):
+            STATES.for_value(9)
+
+    def test_extract_subset_is_not_saved(self):
+        subset = STATES.extract_subset('ONLINE', 'DRAFT')
+        self.assertIsInstance(subset, Choices)
+        self.assertEqual(list(subset), [(1, 'Online'), (2, 'Draft')])
+        self.assertEqual(STATES.subsets, [])
+
+    def test_copy_returns_the_class(self):
+        self.assertIs(copy(STATES), STATES)
+        self.assertIs(deepcopy(STATES), STATES)
+
+    def test_base_class_api(self):
+        self.assertEqual(list(ChoicesClass), [])
+        self.assertEqual(len(ChoicesClass), 0)
+
+    def test_class_methods_in_body_use_the_api(self):
+        class WithMethod(ChoicesClass):
+            A = Choice(1, 'a')
+            B = Choice(2, 'b')
+
+            @classmethod
+            def first_only(cls) -> Choices:
+                return cls.extract_subset('A')
+
+            @classmethod
+            def first_value(cls) -> int:
+                return cls.A
+        self.assertEqual(list(WithMethod.first_only()), [(1, 'a')])
+        self.assertEqual(WithMethod.first_value(), 1)
