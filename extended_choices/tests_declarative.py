@@ -437,6 +437,15 @@ class ValidationTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_class({'A': choice, 'B': choice})
 
+    def test_metaclass_property_is_checked_before_the_same_object(self):
+        choice = Choice(1, 'a')
+        with self.assertRaisesRegex(ValueError, 'is a property of the metaclass'):
+            make_class({'A': choice, 'B': choice, 'choices': 5})
+
+    def test_subset_arguments_are_resolved_before_the_entries(self):
+        with self.assertRaises(TypeError):
+            make_class({'A': Choice(1, 'a'), 'B': Choice(1, 'b'), 'S': Subset(3.5)})
+
     def test_choice_reused_in_another_class(self):
         choice = Choice(1, 'a')
 

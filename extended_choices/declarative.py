@@ -388,17 +388,13 @@ class ChoicesClassType(type):
         stripped_name = name.lstrip('_')
         # Python mangles "__X" to "_<name without leading underscores>__X" (not when this name is empty).
         mangled_prefix = '_%s__' % stripped_name if stripped_name else '__'
-        names_by_id: dict[int, str] = {}
-        for key, descriptor in descriptors.items():
+        for key in descriptors:
             if not _is_valid_attribute_name(key):
                 raise ValueError('"%s" in %s is not a valid Python identifier, or is a keyword' % (key, name))
             if key.startswith('__') or key.startswith(mangled_prefix):
                 raise ValueError('"%s" in %s starts with two underscores (Python mangles such a name)' % (key, name))
             if any(hasattr(base, key) for base in bases):
                 raise ValueError('"%s" in %s is already an attribute of a base class' % (key, name))
-            if id(descriptor) in names_by_id:
-                raise ValueError('"%s" and "%s" in %s are the same object' % (names_by_id[id(descriptor)], key, name))
-            names_by_id[id(descriptor)] = key
         for key in namespace:
             if key in descriptors or (key.startswith('__') and key.endswith('__')):
                 continue
@@ -406,6 +402,11 @@ class ChoicesClassType(type):
                 raise ValueError('"%s" in %s is a property of the metaclass, it cannot be set' % (key, name))
             if key == '_internal_choices':
                 raise ValueError('"%s" in %s is a reserved name' % (key, name))
+        names_by_id: dict[int, str] = {}
+        for key, descriptor in descriptors.items():
+            if id(descriptor) in names_by_id:
+                raise ValueError('"%s" and "%s" in %s are the same object' % (names_by_id[id(descriptor)], key, name))
+            names_by_id[id(descriptor)] = key
 
         # 5. The class. On any failure, the objects of the body can be used again.
         try:
@@ -423,28 +424,41 @@ class ChoicesClassType(type):
                     raise ValueError('"%s" in %s is an attribute of the choices_class %s'
                                      % (key, name, config.choices_class.__name__))
 
-            entries: list[ChoiceEntry] = []
+            choices: dict[str, Choice[Any]] = {}
+            subsets: dict[str, Subset] = {}
+            for key, descriptor in descriptors.items():
+                if isinstance(descriptor, Choice):
+                    choices[key] = descriptor
+                else:
+                    subsets[key] = descriptor
+
+            # Values and displays, read with the configuration of the new class.
             values: dict[str, Any] = {}
-            for constant, descriptor in descriptors.items():
-                if not isinstance(descriptor, Choice):
-                    continue
-                value, display = _compute_value_and_display(config, descriptor, constant)
-                values[constant] = value
-                entries.append(_build_entry(
+            displays: dict[str, Any] = {}
+            for constant, choice in choices.items():
+                values[constant], displays[constant] = _compute_value_and_display(config, choice, constant)
+
+            # Subset arguments (they compare with the computed values).
+            subset_constants = {
+                subset_name: [_resolve_subset_argument(argument, cls, values) for argument in subset.arguments]
+                for subset_name, subset in subsets.items()
+            }
+
+            entries = [
+                _build_entry(
                     config.choices_class.ChoiceEntryClass,
                     constant,
-                    value,
-                    display,
-                    descriptor.attributes or None,
-                ))
+                    values[constant],
+                    displays[constant],
+                    choice.attributes or None,
+                )
+                for constant, choice in choices.items()
+            ]
 
             internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
             type.__setattr__(cls, '_internal_choices', internal)
 
-            for subset_name, descriptor in descriptors.items():
-                if not isinstance(descriptor, Subset):
-                    continue
-                constants = [_resolve_subset_argument(argument, cls, values) for argument in descriptor.arguments]
+            for subset_name, constants in subset_constants.items():
                 for constant in constants:
                     if not internal.has_constant(constant):
                         raise ValueError('"%s" in the subset "%s" is not a constant of %s'
