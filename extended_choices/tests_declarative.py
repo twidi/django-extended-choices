@@ -648,7 +648,7 @@ class InheritanceTestCase(unittest.TestCase):
             S = Subset('A', 'B')
         self.assertEqual(list(X3.S), [(1, 'a'), (2, 'b')])
         self.assertEqual(X3.subsets, ['S', 'NEW'])  # the replaced subset keeps its inherited position
-        with self.assertRaisesRegex(ValueError, 'is a constant in one parent class and a subset in another one'):
+        with self.assertRaisesRegex(ValueError, 'subset in the parent class P1 and a constant in the parent class P4'):
             class X4(P1, P4):
                 pass
 
@@ -945,6 +945,79 @@ class DjangoTestCase(unittest.TestCase):
                          STATES.for_constant('ONLINE'))
         self.assertEqual(list(pickle.loads(pickle.dumps(WITH_SUBSETS.NOT_ONLINE))),
                          [(2, 'Draft'), (3, 'Offline')])
+
+
+class FinalFixesTestCase(unittest.TestCase):
+
+    def test_conflicting_subset_replaced_by_a_non_subset(self):
+        class P(ChoicesClass):
+            A = Choice(1, 'a')
+            B = Choice(2, 'b')
+            S = Subset(A)
+
+        class P3(ChoicesClass):
+            A = Choice(1, 'a')
+            B = Choice(2, 'b')
+            S = Subset(B)
+        with self.assertRaisesRegex(ValueError, 'with a `Subset` in the body'):
+            class NoBody(P, P3):
+                pass
+        with self.assertRaisesRegex(ValueError, 'already defined in a parent class'):
+            class WithChoice(P, P3):
+                S = Choice(9, 's')
+        with self.assertRaisesRegex(ValueError, 'already defined in a parent class'):
+            make_class({'S': 5}, bases=(P, P3))
+
+    def test_content_errors_name_the_class(self):
+        class Other(ChoicesClass):
+            X = Choice(1, 'x')
+        with self.assertRaisesRegex(ValueError, 'subset "SUB" of STATES2'):
+            make_class({'A': Choice(1, 'a'), 'SUB': Subset(Other.X)}, name='STATES2')
+        with self.assertRaisesRegex(ValueError, 'subset "SUB" of STATES2'):
+            make_class({'A': Choice(1, 'a'), 'SUB': Subset(Choice(2, 'b'))}, name='STATES2')
+        with self.assertRaisesRegex(TypeError, 'subset "SUB" of STATES2'):
+            make_class({'A': Choice(1, 'a'), 'SUB': Subset(5.5)}, name='STATES2')
+
+        class Q1(ChoicesClass):
+            A = Choice(1, 'a')
+
+        class Q2(ChoicesClass):
+            A = Choice(2, 'a')
+        with self.assertRaisesRegex(ValueError, 'STATES3.*Q1.*Q2'):
+            make_class({}, bases=(Q1, Q2), name='STATES3')
+
+        class R1(ChoicesClass):
+            A = Choice(1, 'a')
+
+        class R2(ChoicesClass):
+            A = Subset()
+        with self.assertRaisesRegex(ValueError, 'R1.*R2.*STATES3'):
+            make_class({}, bases=(R1, R2), name='STATES3')
+        with self.assertRaisesRegex(ValueError, r'In the choices class "STATES4": .*same name'):
+            make_class({'A': Choice(1, 'a'), 'B': Choice(1, 'b')}, name='STATES4')
+
+    def test_add_choices_duplicate_value_names_the_class(self):
+        klass = simple_class()
+        with self.assertRaisesRegex(ValueError, r'In the choices class "Generated": '):
+            klass.add_choices(B=Choice(1, 'b'))
+        klass.add_choices(C=Choice(5, 'c'))  # the class is still mutable
+        self.assertEqual(klass.C, 5)
+
+    def test_test_classes_do_not_shadow_the_old_tests(self):
+        import ast
+        import pathlib
+        import sys
+        old_tests = pathlib.Path(__file__).with_name('tests.py')
+        tree = ast.parse(old_tests.read_text(encoding='utf-8'))
+        old_names = {
+            node.name for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+        }
+        module = sys.modules[__name__]
+        own_names = {
+            name for name, obj in vars(module).items()
+            if not name.startswith('_') and getattr(obj, '__module__', None) == module.__name__
+        }
+        self.assertEqual(old_names & own_names, set())
 
 
 if __name__ == '__main__':

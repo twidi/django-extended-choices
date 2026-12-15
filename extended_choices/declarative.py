@@ -246,7 +246,7 @@ def _compute_value_and_display(
     return value, display
 
 
-def _resolve_subset_argument(argument: object, cls: type, values: Mapping[str, Any]) -> str:
+def _resolve_subset_argument(argument: object, cls: type, subset_name: str, values: Mapping[str, Any]) -> str:
     """Return the constant named by an argument of a ``Subset``.
 
     Parameters
@@ -255,6 +255,8 @@ def _resolve_subset_argument(argument: object, cls: type, values: Mapping[str, A
         The argument: a ``Choice`` of ``cls``, a wrapped constant or value, or a constant name.
     cls : type
         The class that is created.
+    subset_name : str
+        The name of the subset (used in the error messages).
     values : Mapping
         The value of each constant of the class that is created.
 
@@ -273,8 +275,12 @@ def _resolve_subset_argument(argument: object, cls: type, values: Mapping[str, A
     """
     if isinstance(argument, Choice):
         choice: Choice[Any] = argument  # pyright: ignore[reportUnknownVariableType]
-        if choice.owner is not cls or choice.constant is None:
-            raise ValueError('The choice "%s" is not declared in the class %s' % (choice.constant, cls.__name__))
+        if choice.constant is None:
+            raise ValueError('In the subset "%s" of %s: a Choice is not declared in this class'
+                             % (subset_name, cls.__name__))
+        if choice.owner is not cls:
+            raise ValueError('In the subset "%s" of %s: the choice "%s" is not declared in this class'
+                             % (subset_name, cls.__name__, choice.constant))
         return choice.constant
     if isinstance(argument, ChoiceAttributeMixin):
         constant = argument.constant
@@ -282,15 +288,18 @@ def _resolve_subset_argument(argument: object, cls: type, values: Mapping[str, A
             return constant
         if argument == argument.value:
             if constant not in values or values[constant] != argument:
-                raise ValueError('The value %r does not match the constant "%s"' % (argument, constant))
+                raise ValueError('In the subset "%s" of %s: the value %r does not match the constant "%s"'
+                                 % (subset_name, cls.__name__, argument, constant))
             return constant
-        raise TypeError('%r is not a constant, a value or a choice' % (argument,))
+        raise TypeError('In the subset "%s" of %s: %r is not a constant, a value or a choice'
+                        % (subset_name, cls.__name__, argument))
     if isinstance(argument, str):
         return argument
-    raise TypeError('%r is not a constant, a value or a choice' % (argument,))
+    raise TypeError('In the subset "%s" of %s: %r is not a constant, a value or a choice'
+                    % (subset_name, cls.__name__, argument))
 
 
-def _inherited(bases: tuple[type, ...]) -> tuple[list[ChoiceEntry], dict[str, list[str] | None]]:
+def _inherited(name: str, bases: tuple[type, ...]) -> tuple[list[ChoiceEntry], dict[str, list[str] | None]]:
     """Return the choice entries and the subsets that a new class copies from its bases.
 
     The bases that are choices classes are read in the order of ``bases``, in their internal
@@ -298,6 +307,8 @@ def _inherited(bases: tuple[type, ...]) -> tuple[list[ChoiceEntry], dict[str, li
 
     Parameters
     ----------
+    name : str
+        The name of the class that is created (used in the error messages).
     bases : tuple
         The bases of the class that is created.
 
@@ -318,6 +329,8 @@ def _inherited(bases: tuple[type, ...]) -> tuple[list[ChoiceEntry], dict[str, li
     """
     entries: dict[str, ChoiceEntry] = {}
     subsets: dict[str, list[str] | None] = {}
+    owners: dict[str, str] = {}
+    subset_owners: dict[str, str] = {}
     for base in bases:
         if not isinstance(base, ChoicesClassType):
             continue
@@ -325,23 +338,28 @@ def _inherited(bases: tuple[type, ...]) -> tuple[list[ChoiceEntry], dict[str, li
         for entry in internal.entries:
             constant = str(entry.constant)
             if constant in subsets:
-                raise ValueError('"%s" is a constant in one parent class and a subset in another one' % constant)
+                raise ValueError('"%s" is a subset in the parent class %s and a constant in the parent class %s (class %s)'
+                                 % (constant, subset_owners[constant], base.__name__, name))
             if constant in entries:
                 known = entries[constant]
                 if (known.constant, known.value, known.display, known.attributes) != (
                         entry.constant, entry.value, entry.display, entry.attributes):
-                    raise ValueError('"%s" is defined differently in the parent classes' % constant)
+                    raise ValueError('"%s" in %s is defined differently in the parent classes (%s and %s)'
+                                     % (constant, name, owners[constant], base.__name__))
                 continue
             entries[constant] = entry
+            owners[constant] = base.__name__
         for subset_name in internal.subsets:
             if subset_name in entries:
-                raise ValueError('"%s" is a constant in one parent class and a subset in another one' % subset_name)
+                raise ValueError('"%s" is a constant in the parent class %s and a subset in the parent class %s (class %s)'
+                                 % (subset_name, owners[subset_name], base.__name__, name))
             subset = cast(Choices, getattr(internal, subset_name))
             constants = [str(entry.constant) for entry in subset.entries]
             if subset_name not in subsets:
                 subsets[subset_name] = constants
             elif subsets[subset_name] != constants:
                 subsets[subset_name] = None
+            subset_owners.setdefault(subset_name, base.__name__)
     return list(entries.values()), subsets
 
 
@@ -594,12 +612,12 @@ class ChoicesClassType(type):
         unowned = [descriptor for descriptor in descriptors.values() if descriptor.owner is None]
 
         # 3. The inherited names: the constants and the subsets copied from the bases.
-        inherited_entries, inherited_subsets = _inherited(bases)
+        inherited_entries, inherited_subsets = _inherited(name, bases)
         inherited_constants = {str(entry.constant) for entry in inherited_entries}
         for subset_name, constants in inherited_subsets.items():
-            if constants is None and not isinstance(descriptors.get(subset_name), Subset):
+            if constants is None and subset_name not in namespace:
                 raise ValueError('The subset "%s" has different constants in the parent classes of %s: '
-                                 'replace it in the body' % (subset_name, name))
+                                 'replace it with a `Subset` in the body' % (subset_name, name))
 
         # 4. The names of the body.
         stripped_name = name.lstrip('_')
@@ -680,7 +698,7 @@ class ChoicesClassType(type):
 
             # Subset arguments (they compare with the computed values).
             subset_constants = {
-                subset_name: [_resolve_subset_argument(argument, cls, values) for argument in subset.arguments]
+                subset_name: [_resolve_subset_argument(argument, cls, subset_name, values) for argument in subset.arguments]
                 for subset_name, subset in subsets.items()
             }
 
@@ -705,7 +723,10 @@ class ChoicesClassType(type):
                 for constant, choice in choices.items()
             ]
 
-            internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
+            try:
+                internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
+            except ValueError as error:
+                raise ValueError('In the choices class "%s": %s' % (name, error)) from error
             type.__setattr__(cls, '_internal_choices', internal)
 
             # The inherited subsets first (a body subset that replaces one keeps its position),
@@ -979,6 +1000,8 @@ class ChoicesClass(metaclass=ChoicesClassType):
         internal._mutable = True  # pyright: ignore[reportPrivateUsage]
         try:
             internal.add_choices(*entries, name=subset_name)
+        except ValueError as error:
+            raise ValueError('In the choices class "%s": %s' % (cls.__name__, error)) from error
         finally:
             internal._mutable = False  # pyright: ignore[reportPrivateUsage]
 
