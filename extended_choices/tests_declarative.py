@@ -1,5 +1,6 @@
 """Tests for the class syntax of ``extended_choices`` (``extended_choices.declarative``)."""
 
+import types
 import unittest
 from collections import OrderedDict
 from copy import copy, deepcopy
@@ -11,7 +12,7 @@ if not settings.configured:
     settings.configure(DATABASE_ENGINE='sqlite3')
 
 from extended_choices.choices import AutoChoices, Choices  # noqa: E402
-from extended_choices.declarative import Choice, ChoicesClass  # noqa: E402
+from extended_choices.declarative import Choice, ChoicesClass, Subset  # noqa: E402
 from extended_choices.helpers import ChoiceEntry  # noqa: E402
 
 
@@ -245,6 +246,69 @@ class ConfigurationTestCase(unittest.TestCase):
         self.assertEqual(Various.for_constant('ÉTÉ').display, 'Été')
         self.assertEqual(Various.PRIX, Decimal('2.5'))
         self.assertEqual(Various.for_value(Decimal('2.5')).constant, 'PRIX')
+
+
+class WITH_SUBSETS(ChoicesClass):
+    ONLINE = Choice(1, 'Online')
+    DRAFT = Choice(2, 'Draft')
+    OFFLINE = Choice(3, 'Offline')
+    NOT_ONLINE = Subset(DRAFT, OFFLINE)
+    BY_NAME = Subset('OFFLINE', 'ONLINE')
+
+
+PLAIN = Choices(('A', 1, 'a'))
+PLAIN_OTHER_VALUE = Choices(('A', 5, 'a'))
+
+
+class SubsetTestCase(unittest.TestCase):
+
+    def test_subsets_are_choices(self):
+        self.assertIsInstance(WITH_SUBSETS.NOT_ONLINE, Choices)
+        self.assertEqual(list(WITH_SUBSETS.NOT_ONLINE), [(2, 'Draft'), (3, 'Offline')])
+        self.assertEqual(list(WITH_SUBSETS.BY_NAME), [(3, 'Offline'), (1, 'Online')])
+        self.assertEqual(WITH_SUBSETS.subsets, ['NOT_ONLINE', 'BY_NAME'])
+        self.assertIs(WITH_SUBSETS['NOT_ONLINE'], WITH_SUBSETS.NOT_ONLINE)
+        self.assertIs(WITH_SUBSETS.NOT_ONLINE.entries[0], WITH_SUBSETS.for_constant('DRAFT'))
+
+    def test_subsets_are_not_mutable(self):
+        with self.assertRaises(RuntimeError):
+            WITH_SUBSETS.NOT_ONLINE.add_choices(('X', 9, 'x'))
+
+    def test_arguments_from_wrapped_values_and_constants(self):
+        class FromWrappers(ChoicesClass):
+            A = Choice(1, 'a')
+            BY_VALUE = Subset(PLAIN.A)
+            BY_CONSTANT = Subset(PLAIN.for_constant('A').constant)
+            BY_CONSTANTS = Subset(*PLAIN.constants)
+        for name in ('BY_VALUE', 'BY_CONSTANT', 'BY_CONSTANTS'):
+            self.assertEqual(list(getattr(FromWrappers, name)), [(1, 'a')])
+
+    def test_wrong_arguments(self):
+        cases = [
+            (TypeError, lambda: Subset(PLAIN.A.display)),       # a display
+            (ValueError, lambda: Subset(PLAIN_OTHER_VALUE.A)),  # another value
+            (ValueError, lambda: Subset('MISSING')),            # unknown constant
+            (TypeError, lambda: Subset(1.5)),                   # wrong type
+        ]
+        for exception, make_subset in cases:
+            with self.subTest(exception=exception), self.assertRaises(exception):
+                types.new_class('Bad', (ChoicesClass,), exec_body=lambda ns: ns.update(
+                    A=Choice(1, 'a'), S=make_subset()))
+
+    def test_choice_of_another_class(self):
+        other = Choice(9, 'nine')
+
+        class Other(ChoicesClass):
+            A = other
+        with self.assertRaises(ValueError):
+            class Bad(ChoicesClass):
+                A = Choice(1, 'a')
+                S = Subset(other)
+
+    def test_names_are_exported(self):
+        import extended_choices
+        self.assertIs(extended_choices.Subset, Subset)
+        self.assertIn('Subset', extended_choices.__all__)
 
 
 if __name__ == '__main__':

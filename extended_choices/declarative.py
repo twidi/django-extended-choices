@@ -23,7 +23,7 @@ from .choices import (
     _default_display_transform,  # pyright: ignore[reportPrivateUsage]
     _default_value_transform,  # pyright: ignore[reportPrivateUsage]
 )
-from .helpers import ChoiceEntry
+from .helpers import ChoiceAttributeMixin, ChoiceEntry
 
 if TYPE_CHECKING:
     from typing_extensions import TypeVar as _TypeVarWithDefault
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 else:
     T = TypeVar('T')
 
-__all__ = ['Choice', 'ChoicesClass', 'ChoicesClassType']
+__all__ = ['Choice', 'ChoicesClass', 'ChoicesClassType', 'Subset']
 
 # Marks "no value given" in ``Choice`` (``None`` is an invalid value).
 _NOT_GIVEN: Any = object()
@@ -130,6 +130,50 @@ def _compute_value_and_display(
     return value, display
 
 
+def _resolve_subset_argument(argument: object, cls: type, values: Mapping[str, Any]) -> str:
+    """Return the constant named by an argument of a ``Subset``.
+
+    Parameters
+    ----------
+    argument : object
+        The argument: a ``Choice`` of ``cls``, a wrapped constant or value, or a constant name.
+    cls : type
+        The class that is created.
+    values : Mapping
+        The value of each constant of the class that is created.
+
+    Returns
+    -------
+    str
+        The name of the constant (not checked against the constants of the class).
+
+    Raises
+    ------
+    ValueError
+        If a ``Choice`` is declared in another class, or if a value does not match.
+    TypeError
+        If the argument has a wrong type.
+
+    """
+    if isinstance(argument, Choice):
+        choice: Choice[Any] = argument  # pyright: ignore[reportUnknownVariableType]
+        if choice.owner is not cls or choice.constant is None:
+            raise ValueError('The choice "%s" is not declared in the class %s' % (choice.constant, cls.__name__))
+        return choice.constant
+    if isinstance(argument, ChoiceAttributeMixin):
+        constant = argument.constant
+        if isinstance(argument, str) and argument == constant:
+            return constant
+        if argument == argument.value:
+            if constant not in values or values[constant] != argument:
+                raise ValueError('The value %r does not match the constant "%s"' % (argument, constant))
+            return constant
+        raise TypeError('%r is not a constant, a value or a choice' % (argument,))
+    if isinstance(argument, str):
+        return argument
+    raise TypeError('%r is not a constant, a value or a choice' % (argument,))
+
+
 class Choice(Generic[T]):
     """Declare a choice in the body of a choices class.
 
@@ -204,6 +248,52 @@ class Choice(Generic[T]):
         raise AttributeError(constant)
 
 
+class Subset:
+    """Declare a subset in the body of a choices class.
+
+    The arguments are ``Choice`` objects of the same body, wrapped constants or values, or
+    constant names. The subset keeps the order of the arguments.
+
+    Parameters
+    ----------
+    *choices : object
+        The choices of the subset.
+
+    Attributes
+    ----------
+    owner : type or None
+        The class where the subset is declared (set by ``__set_name__``).
+    name : str or None
+        The name of the subset (set by ``__set_name__``).
+    arguments : tuple
+        The arguments as given.
+
+    """
+
+    owner: type | None
+    name: str | None
+    arguments: tuple[object, ...]
+
+    def __init__(self, *choices: object) -> None:
+        self.owner = None
+        self.name = None
+        self.arguments = choices
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        """Save the owner and the name, the first time only. Never raises."""
+        if self.owner is None:
+            self.owner = owner
+            self.name = name
+
+    def __get__(self, instance: object, owner: Any) -> Choices:
+        """Return the subset, read in the internal ``Choices`` of ``owner``."""
+        internal = _get_internal(owner)
+        name = self.name
+        if name is not None and name in internal.subsets:
+            return cast(Choices, getattr(internal, name))
+        raise AttributeError(name)
+
+
 class ChoicesClassType(type):
     """Metaclass of ``ChoicesClass``: builds the internal ``Choices`` of each class."""
 
@@ -219,11 +309,13 @@ class ChoicesClassType(type):
         config = cast('type[ChoicesClass]', cls)
 
         entries: list[ChoiceEntry] = []
+        values: dict[str, Any] = {}
         for constant, item in namespace.items():
             if not isinstance(item, Choice):
                 continue
             choice: Choice[Any] = item  # pyright: ignore[reportUnknownVariableType]
             value, display = _compute_value_and_display(config, choice, constant)
+            values[constant] = value
             entries.append(_build_entry(
                 config.choices_class.ChoiceEntryClass,
                 constant,
@@ -234,6 +326,16 @@ class ChoicesClassType(type):
 
         internal = config.choices_class(*entries, dict_class=config.dict_class, mutable=False)
         type.__setattr__(cls, '_internal_choices', internal)
+
+        for subset_name, item in namespace.items():
+            if not isinstance(item, Subset):
+                continue
+            subset: Subset = item
+            constants = [_resolve_subset_argument(argument, cls, values) for argument in subset.arguments]
+            for constant in constants:
+                if not internal.has_constant(constant):
+                    raise ValueError('"%s" in the subset "%s" is not a constant of %s' % (constant, subset_name, name))
+            internal.add_subset(subset_name, constants)
         return cls
 
     def __iter__(cls) -> Iterator[tuple[Any, Any]]:

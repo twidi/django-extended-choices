@@ -4,7 +4,7 @@ from importlib.metadata import PackageNotFoundError, version as _distribution_ve
 from os import path
 
 from .choices import Choices, OrderedChoices, AutoDisplayChoices, AutoChoices
-from .declarative import ChoicesClass, Choice
+from .declarative import ChoicesClass, Choice, Subset
 
 __all__ = [
     'Choices',
@@ -13,6 +13,7 @@ __all__ = [
     'AutoChoices',
     'ChoicesClass',
     'Choice',
+    'Subset',
     'EXACT_VERSION',
     'VERSION',
 ]
