@@ -16,6 +16,7 @@ from typing import Any
 from django import forms
 
 from .choices import Choices
+from .declarative import ChoicesClass, ChoicesClassType
 
 
 class NamedExtendedChoiceFormField(forms.Field):
@@ -24,14 +25,20 @@ class NamedExtendedChoiceFormField(forms.Field):
     Should not be very useful in normal HTML form, but if API validation is done via a form, it
     will to have more readable constants in the API that values
     """
-    def __init__(self, choices: Choices, *args: Any, **kwargs: Any) -> None:
-        """Override to ensure that the ``choices`` argument is a ``Choices`` object."""
+    def __init__(self, choices: Choices | type[ChoicesClass], *args: Any, **kwargs: Any) -> None:
+        """Override to ensure that the ``choices`` argument is a ``Choices`` object.
+
+        A choices class (subclass of ``ChoicesClass``) is replaced by its ``as_choices``.
+        """
 
         super().__init__(*args, **kwargs)
 
+        if isinstance(choices, ChoicesClassType):
+            choices = choices.as_choices
+
         # Checked at runtime for code without type checking.
         if not isinstance(choices, Choices):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise ValueError("`choices` must be an instance of `extended_choices.Choices`.")
+            raise ValueError("`choices` must be an instance of `extended_choices.Choices`. Or a subclass of `extended_choices.ChoicesClass`.")
 
         self.choices = choices
 

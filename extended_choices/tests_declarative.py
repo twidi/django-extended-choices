@@ -1,5 +1,6 @@
 """Tests for the class syntax of ``extended_choices`` (``extended_choices.declarative``)."""
 
+import pickle
 import types
 import unittest
 from collections import OrderedDict
@@ -15,6 +16,17 @@ if not settings.configured:
 from extended_choices.choices import AutoChoices, Choices  # noqa: E402
 from extended_choices.declarative import Choice, ChoicesClass, Subset  # noqa: E402
 from extended_choices.helpers import ChoiceEntry  # noqa: E402
+
+import django  # noqa: E402
+from django import forms  # noqa: E402
+from django.core.exceptions import ValidationError  # noqa: E402
+from django.db import models  # noqa: E402
+from django.db.migrations.writer import MigrationWriter  # noqa: E402
+from django.template import Context, Engine  # noqa: E402
+from django.utils import translation  # noqa: E402
+from django.utils.translation import gettext_lazy  # noqa: E402
+
+from extended_choices.fields import NamedExtendedChoiceFormField  # noqa: E402
 
 
 class STATES(ChoicesClass):
@@ -859,6 +871,80 @@ class AddChoicesTestCase(unittest.TestCase):
         cls = make_class({})
         cls.add_choices(**{c: Choice(v, d) for c, v, d in data})
         self.assertEqual(list(cls), [(1, 'a'), (2, 'b')])
+
+
+class DjangoTestCase(unittest.TestCase):
+
+    def setUp(self):
+        django.setup()
+
+    def test_model_fields(self):
+        field = models.IntegerField(choices=STATES, default=STATES.ONLINE)
+        self.assertEqual(field.choices, [(1, 'Online'), (2, 'Draft'), (3, 'Offline')])
+        self.assertEqual(field.clean(2, None), 2)
+        with self.assertRaises(ValidationError):
+            field.clean(9, None)
+        subset_field = models.IntegerField(choices=WITH_SUBSETS.NOT_ONLINE)
+        self.assertEqual(subset_field.choices, [(2, 'Draft'), (3, 'Offline')])
+
+    def test_form_class_with_choices_class(self):
+        class StateForm(forms.Form):
+            state = forms.ChoiceField(choices=STATES)
+        for _ in range(2):
+            self.assertTrue(StateForm(data={'state': '1'}).is_valid())
+            self.assertFalse(StateForm(data={'state': '9'}).is_valid())
+        self.assertEqual(StateForm().fields['state'].choices,
+                         [(1, 'Online'), (2, 'Draft'), (3, 'Offline')])
+
+    def test_migration_serialization_is_the_same_as_with_choices(self):
+        plain = Choices(('ONLINE', 1, 'Online'), ('DRAFT', 2, 'Draft'), ('OFFLINE', 3, 'Offline'))
+        self.assertEqual(
+            MigrationWriter.serialize(models.IntegerField(choices=STATES, default=STATES.ONLINE)),
+            MigrationWriter.serialize(models.IntegerField(choices=plain, default=plain.ONLINE)),
+        )
+
+    def test_named_extended_choice_form_field(self):
+        field = NamedExtendedChoiceFormField(STATES)
+        self.assertEqual(field.clean('ONLINE'), 1)
+        with self.assertRaises(ValidationError):
+            field.clean('MISSING')
+        with self.assertRaises(ValueError):
+            NamedExtendedChoiceFormField([(1, 'a')])
+
+    def test_templates(self):
+        template = Engine().from_string(
+            '{{ S.ONLINE }}|{{ S.ONLINE.display }}|{{ S.OFFLINE.icon }}|'
+            '{% for v, d in S %}{{ v }}={{ d }},{% endfor %}|{{ S|length }}|'
+            '{% if 2 in S %}in{% endif %}|{% for v, d in S.NOT_ONLINE %}{{ d }}{% endfor %}'
+        )
+        self.assertEqual(template.render(Context({'S': STATES})),
+                         '1|Online|off|1=Online,2=Draft,3=Offline,|3|in|')
+        self.assertEqual(template.render(Context({'S': WITH_SUBSETS})).split('|')[-1],
+                         'DraftOffline')
+
+    def test_lazy_displays_after_a_language_change(self):
+        with translation.override('en'):
+            class Lazy(ChoicesClass):
+                YES = Choice(1, gettext_lazy('Yes'))
+                NO = Choice(2, gettext_lazy('No'))
+            self.assertTrue(Lazy.has_display('Yes'))
+        with translation.override('fr'):
+            self.assertEqual(str(Lazy.YES.display), 'Oui')
+            self.assertEqual(Lazy.for_display('Non').value, 2)
+            self.assertFalse(Lazy.has_display('Yes'))
+        with translation.override('en'):
+            self.assertEqual(Lazy.for_display('Yes').value, 1)
+
+    def test_pickle(self):
+        self.assertIs(pickle.loads(pickle.dumps(STATES)), STATES)
+        value = pickle.loads(pickle.dumps(STATES.OFFLINE))
+        self.assertEqual(value, 3)
+        self.assertEqual(value.display, 'Offline')
+        self.assertEqual(value.icon, 'off')
+        self.assertEqual(pickle.loads(pickle.dumps(STATES.for_constant('ONLINE'))),
+                         STATES.for_constant('ONLINE'))
+        self.assertEqual(list(pickle.loads(pickle.dumps(WITH_SUBSETS.NOT_ONLINE))),
+                         [(2, 'Draft'), (3, 'Offline')])
 
 
 if __name__ == '__main__':
