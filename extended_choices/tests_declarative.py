@@ -693,5 +693,173 @@ class InheritanceTestCase(unittest.TestCase):
         self.assertEqual(list(Child.without_first()), [(2, 'b')])
 
 
+def simple_class(**config):
+    return make_class({'A': Choice(1, 'a'), **config})
+
+
+class AddChoicesTestCase(unittest.TestCase):
+
+    def test_add_choices(self):
+        cls = simple_class()
+        cls.add_choices(B=Choice(2, 'b'), C=Choice())
+        self.assertEqual(list(cls), [(1, 'a'), (2, 'b'), ('c', 'C')])
+        self.assertEqual(cls.B, 2)
+        self.assertEqual(cls.C, 'c')
+        with self.assertRaises(RuntimeError):
+            cls.as_choices.add_choices(('Z', 9, 'z'))
+
+    def test_add_choices_with_a_subset(self):
+        for choices_class in (Choices, AutoChoices):
+            with self.subTest(choices_class=choices_class):
+                cls = simple_class(choices_class=choices_class)
+                cls.add_choices('NEW', B=Choice(2, 'b'))
+                self.assertEqual(list(cls.NEW), [(2, 'b')])
+                self.assertEqual(cls.subsets, ['NEW'])
+                self.assertEqual(list(cls.constants), ['A', 'B'])
+                self.assertIs(cls['NEW'], cls.NEW)
+
+    def test_subset_name_is_positional_only(self):
+        cls = simple_class()
+        cls.add_choices(subset_name=Choice(2, 'b'))
+        self.assertEqual(cls.subset_name, 2)
+        self.assertEqual(cls.subsets, [])
+
+    def test_mutable_is_read_at_each_call(self):
+        cls = simple_class()
+        cls.mutable = False
+        with self.assertRaises(RuntimeError):
+            cls.add_choices(B=Choice(2, 'b'))
+        with self.assertRaises(RuntimeError):  # step 2 comes before step 3
+            cls.add_choices(B=('B', 2, 'b'))
+
+    def test_add_choices_uses_the_current_transforms(self):
+        cls = simple_class()
+        cls.value_transform = staticmethod(upper)
+        cls.dict_class = OrderedDict  # read only at class creation: no effect
+
+        class OtherEntry(ChoiceEntry):
+            pass
+
+        class OtherChoices(Choices):
+            ChoiceEntryClass = OtherEntry
+        cls.choices_class = OtherChoices  # read only at class creation: no effect
+        cls.add_choices(FOO=Choice())
+        self.assertEqual(cls.FOO, 'FOO')
+        self.assertIs(type(cls.constants), dict)
+        self.assertIs(type(cls.for_constant('FOO')), ChoiceEntry)
+
+    def test_refused_calls(self):
+        with self.assertRaisesRegex(TypeError, 'cannot be called on ChoicesClass itself'):
+            ChoicesClass.add_choices(X=Choice(1))
+        with self.assertRaises(RuntimeError):
+            simple_class(mutable=False).add_choices(B=Choice(2))
+        with self.assertRaises(TypeError):
+            simple_class().add_choices(B=('B', 2, 'b'))
+        owned = make_class({'Z': Choice(7, 'z')}).__dict__['Z']  # a value that is new in cls
+        refused = [
+            ((), {'mutable': Choice(2)}),
+            ((), {'as_choices': Choice(2)}),
+            ((), {'mro': Choice(2)}),
+            ((), {'do_not_call_in_templates': Choice(2)}),
+            ((), {'add_choices': Choice(2)}),
+            (('mutable',), {'B': Choice(2)}),
+            (('as_choices',), {'B': Choice(2)}),
+            (('add_choices',), {'B': Choice(2)}),
+            (('class',), {'B': Choice(2)}),
+            ((), {'__X': Choice(2)}),
+            ((), {'not valid': Choice(2)}),
+            ((), {'A': Choice(5)}),
+            ((), {'for_value': Choice(5)}),
+            ((), {'choices': Choice(5)}),
+            ((), {'count': Choice(5)}),
+            (('index',), {'B': Choice(2)}),
+            (('B',), {'B': Choice(2)}),
+            ((), {'B': owned}),
+        ]
+        for args, kwargs in refused:
+            with self.subTest(args=args, kwargs=kwargs):
+                cls = simple_class()
+                with self.assertRaises(ValueError):
+                    cls.add_choices(*args, **kwargs)
+                self.assertEqual(list(cls), [(1, 'a')])
+                self.assertEqual(cls.subsets, [])
+        same = Choice()
+        with self.assertRaises(ValueError):
+            simple_class().add_choices(X=same, Y=same)
+
+    def test_add_choices_is_atomic(self):
+        failing = [
+            ((), {'B': Choice(2, 'b'), 'C': Choice(1, 'c')}),     # existing value
+            (('NEW',), {'B': Choice(2, 'b'), 'C': Choice(1)}),     # with a subset name
+            ((), {'B': Choice(2, 'b'), 'C': Choice(False)}),       # bool value
+            ((), {'B': Choice(2, 'b'), 'C': Choice(3, {'a': 1})}),  # display not hashable
+            ((), {'B': Choice(2, 'b'), 'C': Choice(3, 'c', real=1)}),  # attribute not settable
+        ]
+        for args, kwargs in failing:
+            with self.subTest(args=args, kwargs=kwargs):
+                cls = simple_class()
+                with self.assertRaises((ValueError, TypeError)):
+                    cls.add_choices(*args, **kwargs)
+                self.assertEqual(list(cls), [(1, 'a')])
+                self.assertEqual(cls.subsets, [])
+                self.assertFalse(hasattr(cls, 'B'))
+                with self.assertRaises(RuntimeError):  # the internal instance is locked again
+                    cls.as_choices.add_choices(('Z', 9, 'z'))
+                cls.add_choices(B=Choice(2, 'b'))
+                self.assertEqual(cls.B, 2)
+
+    def test_add_subset(self):
+        cls = simple_class()
+        cls.add_choices(B=Choice(2, 'b'))
+        cls.add_subset('ONLY_B', ['B'])
+        self.assertEqual(list(cls.ONLY_B), [(2, 'b')])
+        self.assertEqual(cls.subsets, ['ONLY_B'])
+        with self.assertRaises(TypeError):
+            ChoicesClass.add_subset('X', [])
+        for name in ('A', 'index', 'class', '__X', 'ONLY_B', 'mutable', 'as_choices', 'add_choices'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                cls.add_subset(name, ['A'])
+            self.assertEqual(cls.subsets, ['ONLY_B'])
+        with self.assertRaises(ValueError):
+            cls.add_subset('UNKNOWN', ['MISSING'])
+        frozen = simple_class(mutable=False)
+        frozen.add_subset('ONLY_A', ['A'])
+        self.assertEqual(list(frozen.ONLY_A), [(1, 'a')])
+
+    def test_later_additions_to_a_parent(self):
+        parent = simple_class()
+        parent.add_choices(EARLY=Choice(5, 'early'))
+        parent.add_subset('EARLY_ONLY', ['EARLY'])
+        child = make_class({}, bases=(parent,))
+        self.assertEqual(child.EARLY, 5)
+        self.assertEqual(child.subsets, ['EARLY_ONLY'])
+        self.assertEqual(list(child.EARLY_ONLY), [(5, 'early')])
+        parent.add_choices(ARCHIVED=Choice(9, 'archived'))
+        self.assertFalse(hasattr(child, 'ARCHIVED'))
+        self.assertEqual(list(child), [(1, 'a'), (5, 'early')])
+        child.add_choices(ARCHIVED=Choice(10, 'archived'))
+        self.assertEqual(child.ARCHIVED, 10)
+        self.assertEqual(parent.ARCHIVED, 9)
+
+    def test_lookup_continues_in_the_mro(self):
+        class Mixin:
+            @classmethod
+            def helper(cls):
+                return 'helper'
+        first = make_class({'X': Choice(1, 'x')}, name='First')
+        second = make_class({'K': Choice(2, 'k')}, name='Second')
+        combined = make_class({}, bases=(first, second, Mixin), name='Combined')
+        first.add_choices(helper=Choice(5, 'h'))
+        first.add_subset('K', ['X'])
+        self.assertEqual(combined.helper(), 'helper')
+        self.assertEqual(combined.K, 2)
+
+    def test_choices_built_from_data(self):
+        data = [('A', 1, 'a'), ('B', 2, 'b')]
+        cls = make_class({})
+        cls.add_choices(**{c: Choice(v, d) for c, v, d in data})
+        self.assertEqual(list(cls), [(1, 'a'), (2, 'b')])
+
+
 if __name__ == '__main__':
     unittest.main()

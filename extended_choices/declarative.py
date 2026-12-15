@@ -15,7 +15,7 @@ Example
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, cast, overload
 
 from .choices import (
@@ -233,6 +233,46 @@ def _inherited(bases: tuple[type, ...]) -> tuple[list[ChoiceEntry], dict[str, li
     return list(entries.values()), subsets
 
 
+def _continue_lookup(descriptor: Choice[Any] | Subset, owner: type, name: str) -> Any:
+    """Continue the lookup of ``name`` in the MRO of ``owner``, after the owner of ``descriptor``.
+
+    A descriptor that raises ``AttributeError`` stops the lookup: Python does not go on to the
+    next class of the MRO. So, on a miss, the descriptor calls this function to do it.
+
+    Parameters
+    ----------
+    descriptor : Choice or Subset
+        The descriptor that misses.
+    owner : type
+        The class used for the access.
+    name : str
+        The name of the attribute.
+
+    Returns
+    -------
+    Any
+        The object found in the first class with the name in its ``__dict__``, after the
+        owner of ``descriptor``: the result of its ``__get__`` if it is a descriptor, else the
+        object itself.
+
+    Raises
+    ------
+    AttributeError
+        If no class has the name.
+
+    """
+    mro = owner.__mro__
+    if descriptor.owner in mro:
+        for klass in mro[mro.index(descriptor.owner) + 1:]:
+            if name in klass.__dict__:
+                obj: object = klass.__dict__[name]
+                getter = getattr(type(obj), '__get__', None)
+                if getter is not None:
+                    return getter(obj, None, owner)
+                return obj
+    raise AttributeError(name)
+
+
 class Choice(Generic[T]):
     """Declare a choice in the body of a choices class.
 
@@ -299,12 +339,17 @@ class Choice(Generic[T]):
             self.constant = name
 
     def __get__(self, instance: object, owner: Any) -> T:
-        """Return the value of the choice, read in the internal ``Choices`` of ``owner``."""
+        """Return the value of the choice, read in the internal ``Choices`` of ``owner``.
+
+        On a miss, continue the lookup in the MRO of ``owner`` (see ``_continue_lookup``).
+        """
         internal = _get_internal(owner)
         constant = self.constant
-        if constant is not None and internal.has_constant(constant):
+        if constant is None:
+            raise AttributeError(constant)
+        if internal.has_constant(constant):
             return cast(T, getattr(internal, constant))
-        raise AttributeError(constant)
+        return cast(T, _continue_lookup(self, owner, constant))
 
 
 class Subset:
@@ -345,12 +390,17 @@ class Subset:
             self.name = name
 
     def __get__(self, instance: object, owner: Any) -> Choices:
-        """Return the subset, read in the internal ``Choices`` of ``owner``."""
+        """Return the subset, read in the internal ``Choices`` of ``owner``.
+
+        On a miss, continue the lookup in the MRO of ``owner`` (see ``_continue_lookup``).
+        """
         internal = _get_internal(owner)
         name = self.name
-        if name is not None and name in internal.subsets:
+        if name is None:
+            raise AttributeError(name)
+        if name in internal.subsets:
             return cast(Choices, getattr(internal, name))
-        raise AttributeError(name)
+        return cast(Choices, _continue_lookup(self, owner, name))
 
 
 def _saved_name(descriptor: Choice[Any] | Subset) -> str | None:
@@ -708,3 +758,146 @@ class ChoicesClass(metaclass=ChoicesClassType):
     def extract_subset(cls, *constants: str) -> Choices:
         """Return a new ``Choices`` with only the given constants, without saving it as a subset."""
         return _get_internal(cls).extract_subset(*constants)
+
+    @classmethod
+    def add_choices(cls, subset_name: str | None = None, /, **choices: Choice[Any]) -> None:
+        """Add choices to the class, and optionally a subset with only these choices.
+
+        All the checks run before any change: if one fails, the class does not change.
+
+        Parameters
+        ----------
+        subset_name : str, optional
+            The name of a new subset with the new choices (positional only, so no constant
+            name is reserved).
+        **choices : Choice
+            The new choices, by constant. The value and the display are computed with the
+            current configuration of the class.
+
+        Raises
+        ------
+        TypeError
+            If the class is ``ChoicesClass`` itself, if a choice is not a ``Choice``, if a value
+            cannot be subclassed, or if a display is not hashable.
+        RuntimeError
+            If ``mutable`` is ``False`` on the class.
+        ValueError
+            If a name is not valid or is already used, if the same ``Choice`` is given twice or
+            already has an owner, if a value already exists, or if an additional attribute
+            cannot be set.
+
+        Example
+        -------
+
+        >>> class STATES(ChoicesClass):
+        ...     ONLINE = Choice(1, 'Online')
+        >>> STATES.add_choices('OLD', ARCHIVED=Choice(4, 'Archived'))
+        >>> STATES.ARCHIVED
+        4
+        >>> list(STATES.OLD)
+        [(4, 'Archived')]
+
+        """
+        # 1. The base class: a change would change every later subclass.
+        if cls is ChoicesClass:
+            raise TypeError('add_choices cannot be called on ChoicesClass itself')
+        # 2. The configuration, read at each call.
+        if not cls.mutable:
+            raise RuntimeError('The choices class %s is not mutable' % cls.__name__)
+        # 3. Only ``Choice`` objects.
+        for constant, choice in choices.items():
+            if not isinstance(choice, Choice):  # pyright: ignore[reportUnnecessaryIsInstance]
+                raise TypeError('"%s" must be a Choice, not %r' % (constant, choice))
+        internal = _get_internal(cls)
+        names = list(choices)
+        if subset_name is not None:
+            names.append(subset_name)
+        # 4. Valid names.
+        for name in names:
+            if not _is_valid_attribute_name(name):
+                raise ValueError('"%s" is not a valid Python identifier, or is a keyword' % (name,))
+            if name.startswith('__'):
+                raise ValueError('"%s" starts with two underscores' % name)
+        # 5. Names already used on the class.
+        for name in names:
+            if hasattr(cls, name):
+                raise ValueError('"%s" is already an attribute of %s' % (name, cls.__name__))
+        # 6. Names already used on the internal ``Choices``.
+        for name in names:
+            if hasattr(internal, name):
+                raise ValueError('"%s" is an attribute of the internal choices of %s' % (name, cls.__name__))
+        # 7. A subset name that is also a new constant.
+        if subset_name is not None and subset_name in choices:
+            raise ValueError('"%s" cannot be the subset name and a constant' % subset_name)
+        # 8. The same ``Choice`` object given twice.
+        names_by_id: dict[int, str] = {}
+        for constant, choice in choices.items():
+            if id(choice) in names_by_id:
+                raise ValueError('"%s" and "%s" are the same object' % (names_by_id[id(choice)], constant))
+            names_by_id[id(choice)] = constant
+        # 9. A ``Choice`` already used in a class.
+        for constant, choice in choices.items():
+            if choice.owner is not None:
+                raise ValueError('"%s" is already used as "%s" in %r' % (constant, choice.constant, choice.owner))
+
+        # The entries, built with the current configuration. Nothing is changed yet.
+        entries: list[ChoiceEntry] = []
+        for constant, choice in choices.items():
+            value, display = _compute_value_and_display(cls, choice, constant)
+            entries.append(_build_entry(
+                internal.ChoiceEntryClass, constant, value, display, choice.attributes or None,
+            ))
+
+        # The internal ``Choices`` checks the values before it adds anything.
+        internal._mutable = True  # pyright: ignore[reportPrivateUsage]
+        try:
+            internal.add_choices(*entries, name=subset_name)
+        finally:
+            internal._mutable = False  # pyright: ignore[reportPrivateUsage]
+
+        # The descriptors: ``setattr`` does not call ``__set_name__``.
+        for constant, choice in choices.items():
+            choice.owner = cls
+            choice.constant = constant
+            type.__setattr__(cls, constant, choice)
+        if subset_name is not None:
+            subset = Subset()
+            subset.owner = cls
+            subset.name = subset_name
+            type.__setattr__(cls, subset_name, subset)
+
+    @classmethod
+    def add_subset(cls, name: str, constants: Iterable[str]) -> None:
+        """Add a subset with the given constants. It works also if ``mutable`` is ``False``.
+
+        Parameters
+        ----------
+        name : str
+            The name of the subset.
+        constants : Iterable[str]
+            The constants of the subset, in this order.
+
+        Raises
+        ------
+        TypeError
+            If the class is ``ChoicesClass`` itself.
+        ValueError
+            If the name is not valid or is already used, or if a constant does not exist.
+
+        """
+        if cls is ChoicesClass:
+            raise TypeError('add_subset cannot be called on ChoicesClass itself')
+        internal = _get_internal(cls)
+        if not _is_valid_attribute_name(name):
+            raise ValueError('"%s" is not a valid Python identifier, or is a keyword' % (name,))
+        if name.startswith('__'):
+            raise ValueError('"%s" starts with two underscores' % name)
+        if hasattr(cls, name):
+            raise ValueError('"%s" is already an attribute of %s' % (name, cls.__name__))
+        if hasattr(internal, name):
+            raise ValueError('"%s" is an attribute of the internal choices of %s' % (name, cls.__name__))
+        internal.add_subset(name, constants)
+        subset = Subset()
+        subset.owner = cls
+        subset.name = name
+        type.__setattr__(cls, name, subset)
