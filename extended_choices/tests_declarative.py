@@ -72,10 +72,6 @@ class DeclarationTestCase(unittest.TestCase):
         self.assertIn('Choice', extended_choices.__all__)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class AccessTestCase(unittest.TestCase):
 
     def test_iteration_length_and_membership(self):
@@ -151,3 +147,7 @@ class AccessTestCase(unittest.TestCase):
                 return cls.A
         self.assertEqual(list(WithMethod.first_only()), [(1, 'a')])
         self.assertEqual(WithMethod.first_value(), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
