@@ -1,15 +1,18 @@
 """Tests for the class syntax of ``extended_choices`` (``extended_choices.declarative``)."""
 
 import unittest
+from collections import OrderedDict
 from copy import copy, deepcopy
+from decimal import Decimal
 
 from django.conf import settings
 
 if not settings.configured:
     settings.configure(DATABASE_ENGINE='sqlite3')
 
-from extended_choices.choices import Choices  # noqa: E402
+from extended_choices.choices import AutoChoices, Choices  # noqa: E402
 from extended_choices.declarative import Choice, ChoicesClass  # noqa: E402
+from extended_choices.helpers import ChoiceEntry  # noqa: E402
 
 
 class STATES(ChoicesClass):
@@ -147,6 +150,101 @@ class AccessTestCase(unittest.TestCase):
                 return cls.A
         self.assertEqual(list(WithMethod.first_only()), [(1, 'a')])
         self.assertEqual(WithMethod.first_value(), 1)
+
+
+def upper(constant: str) -> str:
+    return constant.upper()
+
+
+class ConfigurationTestCase(unittest.TestCase):
+
+    def test_automatic_values_and_displays(self):
+        class Auto(ChoicesClass):
+            CHAOTIC_GOOD = Choice()
+            BAD = Choice(10)
+            GOOD = Choice(display='Yeah')
+        self.assertEqual(Auto.CHAOTIC_GOOD, 'chaotic_good')
+        self.assertEqual(Auto.for_constant('CHAOTIC_GOOD').display, 'Chaotic good')
+        self.assertEqual(Auto.for_constant('BAD').display, 'Bad')
+        self.assertEqual(Auto.GOOD, 'good')
+        self.assertEqual(Auto.for_constant('GOOD').display, 'Yeah')
+
+    def test_custom_transforms_are_used_and_inherited(self):
+        class Custom(ChoicesClass):
+            value_transform = staticmethod(upper)
+
+            @staticmethod
+            def display_transform(constant: str) -> str:
+                return constant.title()
+
+            FOO_BAR = Choice()
+
+        class Child(Custom):
+            BAZ = Choice()
+        self.assertEqual(Custom.FOO_BAR, 'FOO_BAR')
+        self.assertEqual(Custom.for_constant('FOO_BAR').display, 'Foo_Bar')
+        self.assertEqual(Child.BAZ, 'BAZ')
+
+    def test_dict_class(self):
+        class Ordered(ChoicesClass):
+            dict_class = OrderedDict
+            A = Choice(1, 'a')
+        for mapping in (Ordered.constants, Ordered.values, Ordered.displays):
+            self.assertIsInstance(mapping, OrderedDict)
+        self.assertIs(type(STATES.constants), dict)
+
+    def test_choices_class(self):
+        class MyEntry(ChoiceEntry):
+            pass
+
+        class MyChoices(Choices):
+            ChoiceEntryClass = MyEntry
+
+        class Custom(ChoicesClass):
+            choices_class = MyChoices
+            A = Choice(1, 'a')
+        self.assertIsInstance(Custom.as_choices, MyChoices)
+        self.assertIsInstance(Custom.for_constant('A'), MyEntry)
+
+    def test_auto_choices_as_choices_class_keeps_the_given_values(self):
+        class WithAuto(ChoicesClass):
+            choices_class = AutoChoices
+            A = Choice(1, 'x')
+            B = Choice()
+        self.assertEqual(WithAuto.A, 1)
+        self.assertEqual(WithAuto.for_constant('A').display, 'x')
+        self.assertEqual(WithAuto.B, 'b')
+        self.assertIs(type(WithAuto.constants), dict)
+
+    def test_value_that_cannot_be_subclassed(self):
+        with self.assertRaises(TypeError):
+            class Bad(ChoicesClass):
+                A = Choice(False)
+
+    def test_display_that_is_not_hashable(self):
+        with self.assertRaises(TypeError):
+            class Bad(ChoicesClass):
+                A = Choice(1, {'a': 1})
+
+    def test_attribute_that_cannot_be_set(self):
+        with self.assertRaises(ValueError):
+            class Bad(ChoicesClass):
+                A = Choice(1, 'a', real=2)
+
+    def test_method_names_as_attributes_hide_the_methods(self):
+        class Hiding(ChoicesClass):
+            A = Choice('a', 'A', upper='x')
+        self.assertEqual(Hiding.A.upper, 'x')
+
+    def test_non_ascii_names_and_other_value_types(self):
+        class Various(ChoicesClass):
+            ÉTÉ = Choice(1.5, 'Été')
+            PRIX = Choice(Decimal('2.5'), 'Prix')
+        self.assertEqual(Various.ÉTÉ, 1.5)
+        self.assertIsInstance(Various.ÉTÉ, float)
+        self.assertEqual(Various.for_constant('ÉTÉ').display, 'Été')
+        self.assertEqual(Various.PRIX, Decimal('2.5'))
+        self.assertEqual(Various.for_value(Decimal('2.5')).constant, 'PRIX')
 
 
 if __name__ == '__main__':

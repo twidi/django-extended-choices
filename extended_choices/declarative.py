@@ -78,10 +78,56 @@ def _build_entry(
     display: Any,
     attributes: Mapping[str, Any] | None,
 ) -> ChoiceEntry:
-    """Build a choice entry, without additional attributes if ``attributes`` is ``None``."""
-    if attributes is None:
-        return entry_class((constant, value, display))
-    return entry_class((constant, value, display, attributes))
+    """Build a choice entry, without additional attributes if ``attributes`` is ``None``.
+
+    Raises
+    ------
+    ValueError
+        If an additional attribute cannot be set on the value.
+    TypeError
+        If the value cannot be subclassed, or if the display is not hashable.
+
+    """
+    tuple_: tuple[Any, ...] = (constant, value, display)
+    if attributes is not None:
+        tuple_ += (attributes,)
+    try:
+        entry = entry_class(tuple_)
+    except AttributeError as exc:
+        raise ValueError('Cannot set the additional attributes of "%s": %s' % (constant, exc)) from exc
+    hash(entry.display)
+    return entry
+
+
+def _compute_value_and_display(
+    cls: type[ChoicesClass],
+    choice: Choice[Any],
+    constant: str,
+) -> tuple[Any, Any]:
+    """Return the value and the display of a choice, computed if they were not given.
+
+    Parameters
+    ----------
+    cls : type[ChoicesClass]
+        The class that holds the configuration (``value_transform`` and ``display_transform``).
+    choice : Choice
+        The declared choice.
+    constant : str
+        The constant of the choice.
+
+    Returns
+    -------
+    tuple
+        The ``(value, display)`` tuple.
+
+    """
+    value = choice.raw_value
+    if value is _NOT_GIVEN:
+        value = cls.value_transform(constant)
+    display = choice.raw_display
+    if display is None:
+        display = cls.display_transform(constant)
+    return value, display
 
 
 class Choice(Generic[T]):
@@ -177,12 +223,7 @@ class ChoicesClassType(type):
             if not isinstance(item, Choice):
                 continue
             choice: Choice[Any] = item  # pyright: ignore[reportUnknownVariableType]
-            value = choice.raw_value
-            if value is _NOT_GIVEN:
-                value = config.value_transform(constant)
-            display = choice.raw_display
-            if display is None:
-                display = config.display_transform(constant)
+            value, display = _compute_value_and_display(config, choice, constant)
             entries.append(_build_entry(
                 config.choices_class.ChoiceEntryClass,
                 constant,
