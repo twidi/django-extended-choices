@@ -1,26 +1,36 @@
 """Little helper application to improve django choices (for fields)"""
-from __future__ import unicode_literals
-import pkg_resources
-import six
+from configparser import ConfigParser
+from importlib.metadata import PackageNotFoundError, version as _distribution_version
 from os import path
-from setuptools.config import read_configuration
 
-from .choices import Choices, OrderedChoices, AutoDisplayChoices, AutoChoices  # noqa: F401
+from .choices import Choices, OrderedChoices, AutoDisplayChoices, AutoChoices
+from .declarative import ChoicesClass, Choice, Subset
+
+__all__ = [
+    'Choices',
+    'OrderedChoices',
+    'AutoDisplayChoices',
+    'AutoChoices',
+    'ChoicesClass',
+    'Choice',
+    'Subset',
+    'EXACT_VERSION',
+    'VERSION',
+]
 
 
-def _extract_version(package_name):
+def _extract_version(package_name: str) -> str:
     try:
         # if package is installed
-        version = pkg_resources.get_distribution(package_name).version
-    except pkg_resources.DistributionNotFound:
+        version = _distribution_version(package_name)
+    except PackageNotFoundError:
         # if not installed, so we must be in source, with ``setup.cfg`` available
-        _conf = read_configuration(path.join(
-            path.dirname(__file__), '..', 'setup.cfg')
-        )
+        _conf = ConfigParser()
+        _conf.read(path.join(path.dirname(__file__), '..', 'setup.cfg'))
         version = _conf['metadata']['version']
 
     return version
 
 
-EXACT_VERSION = six.text_type(_extract_version('django_extended_choices'))
-VERSION = tuple(int(part) for part in EXACT_VERSION.split('.') if part.isnumeric())
+EXACT_VERSION: str = _extract_version('django-extended-choices')
+VERSION: tuple[int, ...] = tuple(int(part) for part in EXACT_VERSION.split('.') if part.isnumeric())

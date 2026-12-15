@@ -9,17 +9,18 @@ The documentation format in this file is numpydoc_.
 
 """
 
-from __future__ import unicode_literals
+from __future__ import annotations
 
-try:
-    from collections.abc import Mapping
-except ImportError:
-    from collections import Mapping
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.utils.functional import Promise
 
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
-class ChoiceAttributeMixin(object):
+
+class ChoiceAttributeMixin:
     """Base class to represent an attribute of a ``ChoiceEntry``.
 
     Used for ``constant``, ``name``, and ``display``.
@@ -68,7 +69,17 @@ class ChoiceAttributeMixin(object):
 
     """
 
-    def __new__(cls, *args, **kwargs):  # pylint: disable=unused-argument
+    # Set at the end of ``__init__``, from the ``ChoiceEntry`` and its attributes.
+    original_value: Any
+    choice_entry: ChoiceEntry
+    # Set on each class created by ``get_class_for_value``.
+    creator_type: type[ChoiceAttributeMixin]
+
+    if TYPE_CHECKING:
+        # Additional attributes of the ``ChoiceEntry`` are set at runtime with ``setattr``.
+        def __getattr__(self, name: str) -> Any: ...
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Any:  # pylint: disable=unused-argument
         """Construct the object (the other class used with this mixin).
 
         Notes
@@ -80,12 +91,13 @@ class ChoiceAttributeMixin(object):
         """
 
         if issubclass(cls, Promise):
-            # Special case to manage lazy django stuff like ugettext_lazy
-            return super(ChoiceAttributeMixin, cls).__new__(cls)
+            # Special case to manage lazy django stuff like gettext_lazy
+            return super().__new__(cls)
 
-        return super(ChoiceAttributeMixin, cls).__new__(cls, *args[:1])
+        # The other class of the final type (``int``, ``str``...) accepts the value.
+        return super().__new__(cls, *args[:1])
 
-    def __init__(self, value, choice_entry):
+    def __init__(self, value: Any, choice_entry: ChoiceEntry) -> None:
         """Initiate the object to save the value and the choice entry.
 
         Parameters
@@ -105,11 +117,12 @@ class ChoiceAttributeMixin(object):
         """
 
         if isinstance(self, Promise):
-            # Special case to manage lazy django stuff like ugettext_lazy
+            # Special case to manage lazy django stuff like gettext_lazy
             # pylint: disable=protected-access
-            super(ChoiceAttributeMixin, self).__init__(value._proxy____args, value._proxy____kw)
+            # The lazy proxy is the other class of the final type, and accepts these arguments.
+            super().__init__(value._args, value._kw)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
         else:
-            super(ChoiceAttributeMixin, self).__init__()
+            super().__init__()
 
         self.original_value = value
         self.choice_entry = choice_entry
@@ -118,22 +131,22 @@ class ChoiceAttributeMixin(object):
                 setattr(self, key, value)
 
     @property
-    def constant(self):
+    def constant(self) -> str:
         """Property that returns the ``constant`` attribute of the attached ``ChoiceEntry``."""
         return self.choice_entry.constant
 
     @property
-    def value(self):
+    def value(self) -> Any:
         """Property that returns the ``value`` attribute of the attached ``ChoiceEntry``."""
         return self.choice_entry.value
 
     @property
-    def display(self):
+    def display(self) -> Any:
         """Property that returns the ``display`` attribute of the attached ``ChoiceEntry``."""
         return self.choice_entry.display
 
     @classmethod
-    def get_class_for_value(cls, value):
+    def get_class_for_value(cls, value: Any) -> type[ChoiceAttributeMixin]:
         """Class method to construct a class based on this mixin and the type of the given value.
 
         Parameters
@@ -146,7 +159,7 @@ class ChoiceAttributeMixin(object):
         The  create classes are cached (in ``cls.__classes_by_type``) to avoid recreating already
         created classes.
         """
-        type_ = value.__class__
+        type_: type[Any] = value.__class__
 
         # Check if the type is already a ``ChoiceAttribute``
         if issubclass(type_, ChoiceAttributeMixin):
@@ -165,7 +178,7 @@ class ChoiceAttributeMixin(object):
         # Return the class from the cache based on the type.
         return cls._classes_by_type[type_]
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[Any, ...]:
         """Reducer to make the auto-created classes picklable.
 
         Returns
@@ -190,14 +203,18 @@ class ChoiceAttributeMixin(object):
             )
         )
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         """Use the original value to know if the value is truthy of falsy"""
         return bool(self.original_value)
 
-    _classes_by_type = {}
+    _classes_by_type: ClassVar[dict[type, type[ChoiceAttributeMixin]]] = {}
 
 
-def create_choice_attribute(creator_type, value, choice_entry):
+def create_choice_attribute(
+    creator_type: type[ChoiceAttributeMixin],
+    value: Any,
+    choice_entry: ChoiceEntry,
+) -> ChoiceAttributeMixin:
     """Create an instance of a subclass of ChoiceAttributeMixin for the given value.
 
     Parameters
@@ -222,7 +239,7 @@ def create_choice_attribute(creator_type, value, choice_entry):
     return klass(value, choice_entry)
 
 
-class ChoiceEntry(tuple):
+class ChoiceEntry(tuple[Any, Any, Any]):
     """Represents a choice in a ``Choices`` object, with easy access to its attribute.
 
     Expecting a tuple with three entries. (constant, value, display name), it will add three
@@ -267,15 +284,29 @@ class ChoiceEntry(tuple):
     """
 
     # Allow to easily change the mixin to use in subclasses.
-    ChoiceAttributeMixin = ChoiceAttributeMixin
+    ChoiceAttributeMixin: ClassVar[type[ChoiceAttributeMixin]] = ChoiceAttributeMixin
 
-    def __new__(cls, tuple_):
+    # The three entries of the tuple. They are instances of ``ChoiceAttributeMixin``
+    # subclasses, so they also give access to the ``ChoiceEntry`` and its other entries.
+    constant: str
+    value: Any
+    display: Any
+    # The ``(value, display)`` tuple as expected by Django.
+    choice: tuple[Any, Any]
+    # The optional additional attributes (4th entry of the tuple).
+    attributes: Mapping[str, Any] | None
+
+    if TYPE_CHECKING:
+        # Additional attributes are set at runtime with ``setattr``.
+        def __getattr__(self, name: str) -> Any: ...
+
+    def __new__(cls, tuple_: Sequence[Any]) -> Self:
         """Construct the tuple with 3 entries, and save optional attributes from the 4th one."""
 
         # Ensure we have exactly 3 entries in the tuple and an optional dict.
         assert 3 <= len(tuple_) <= 4, 'Invalid number of entries in %s' % (tuple_,)
 
-        attributes = None
+        attributes: Mapping[str, Any] | None = None
         if len(tuple_) == 4:
             attributes = tuple_[3]
             assert attributes is None or isinstance(attributes, Mapping), 'Last argument must be a dict-like object in %s' % (tuple_,)
@@ -284,7 +315,7 @@ class ChoiceEntry(tuple):
                     assert invalid_key not in attributes, 'Additional attributes cannot contain one named "%s" in %s' % (invalid_key, tuple_,)
 
         # Call the ``tuple`` constructor with only the real tuple entries.
-        obj = super(ChoiceEntry, cls).__new__(cls, tuple_[:3])
+        obj = super().__new__(cls, tuple_[:3])
 
         # Save all special attributes.
         # pylint: disable=protected-access
@@ -303,7 +334,7 @@ class ChoiceEntry(tuple):
 
         return obj
 
-    def _get_choice_attribute(self, value):
+    def _get_choice_attribute(self, value: Any) -> Any:
         """Get a choice attribute for the given value.
 
         Parameters
@@ -328,7 +359,7 @@ class ChoiceEntry(tuple):
 
         return create_choice_attribute(self.ChoiceAttributeMixin, value, self)
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[Any, ...]:
         """Reducer to pass attributes when pickling.
 
         Returns
@@ -346,7 +377,8 @@ class ChoiceEntry(tuple):
             # The original values of the tuple, and attributes (we pass a tuple as single argument)
             (
                 (
-                    self.constant.original_value,
+                    # ``constant`` is typed as ``str`` for users, but it's a ``ChoiceAttributeMixin``.
+                    cast(ChoiceAttributeMixin, self.constant).original_value,
                     self.value.original_value,
                     self.display.original_value,
                     self.attributes

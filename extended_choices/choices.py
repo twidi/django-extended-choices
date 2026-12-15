@@ -21,7 +21,7 @@ The aim is to replace:
         content    = models.TextField()
         state      = models.PositiveSmallIntegerField(choices=STATE_CHOICES, default=STATE_DRAFT)
 
-        def __unicode__(self):
+        def __str__(self):
             return 'Content "%s" (state=%s)' % (self.title, STATE_DICT[self.state])
 
     print(Content.objects.filter(state=STATE_ONLINE))
@@ -43,7 +43,7 @@ By this:
         content    = models.TextField()
         state      = models.PositiveSmallIntegerField(choices=STATES, default=STATES.DRAFT)
 
-        def __unicode__(self):
+        def __str__(self):
             return 'Content "%s" (state=%s)' % (self.title, STATES.for_value(self.state).display)
 
     print(Content.objects.filter(state=STATES.ONLINE))
@@ -58,16 +58,17 @@ The documentation format in this file is numpydoc_.
 
 """
 
-from __future__ import unicode_literals
-import six
+from __future__ import annotations
 
+import keyword
 from collections import OrderedDict
-try:
-    from collections.abc import Mapping
-except ImportError:
-    from collections import Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, overload
 
-from .helpers import ChoiceEntry
+from django.utils.functional import Promise
+from django.utils.translation import get_language
+
+from .helpers import ChoiceAttributeMixin, ChoiceEntry
 
 __all__ = [
     'Choices',
@@ -78,8 +79,27 @@ __all__ = [
 
 _NO_SUBSET_NAME_ = '__NO_SUBSET_NAME__'
 
+_ChoicesT = TypeVar('_ChoicesT', bound='Choices')
 
-class Choices(list):
+
+def _is_valid_attribute_name(name: object) -> bool:
+    """Tell if ``name`` can be used as an attribute with the dot notation (``choices.NAME``)."""
+    return isinstance(name, str) and name.isidentifier() and not keyword.iskeyword(name)
+
+
+def _default_display_transform(const: str) -> str:
+    """Compose a display value from a constant name: ``'CHAOTIC_GOOD'`` -> ``'Chaotic good'``."""
+    return const.lower().replace('_', ' ').capitalize()
+
+
+def _default_value_transform(const: str) -> str:
+    """Compose a value from a constant name: ``'CHAOTIC_GOOD'`` -> ``'chaotic_good'``."""
+    return const.lower()
+
+
+# Items are ``(value, display)`` tuples, but with ``list[tuple[Any, Any]]`` mypy would reject
+# ``value in choices`` (``--strict-equality``), which ``__contains__`` supports.
+class Choices(list[Any]):
     """Helper class for choices fields in Django
 
     A choice entry has three representation: constant name, value and
@@ -90,8 +110,8 @@ class Choices(list):
 
     Parameters
     ----------
-    *choices : list of tuples
-        It's the list of tuples to add to the ``Choices`` instance, each tuple having three
+    *choices : tuple
+        The tuples to add to the ``Choices`` instance, each tuple having three
         entries: the constant name, the value, the display name.
 
         A dict could be added as a 4th entry in the tuple to allow setting arbitrary
@@ -166,12 +186,12 @@ class Choices(list):
     40
     >>> ALIGNMENTS.for_constant('NEUTRAL').display
     'neutral'
-    >>> ALIGNMENTS.constants
-    OrderedDict([('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.values
-    OrderedDict([(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.displays
-    OrderedDict([('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))])
+    >>> list(ALIGNMENTS.constants.items())
+    [('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.values.items())
+    [(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.displays.items())
+    [('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))]
 
     You can create subsets of choices:
 
@@ -193,16 +213,36 @@ class Choices(list):
     """
 
     # Allow to easily change the ``ChoiceEntry`` class to use in subclasses.
-    ChoiceEntryClass = ChoiceEntry
+    ChoiceEntryClass: ClassVar[type[ChoiceEntry]] = ChoiceEntry
 
-    def __init__(self, *choices, **kwargs):
+    dict_class: type[dict[Any, Any]]
+    entries: list[ChoiceEntry]
+    subsets: list[str]
+    constants: dict[str, ChoiceEntry]
+    values: dict[Any, ChoiceEntry]
+    _displays: dict[Any, ChoiceEntry]
+    _has_lazy_displays: bool
+    _displays_by_language: dict[str | None, dict[Any, ChoiceEntry]]
+    _mutable: bool
+
+    if TYPE_CHECKING:
+        # Constants (the value of each choice) and subsets are set at runtime with ``setattr``.
+        def __getattr__(self, name: str) -> Any: ...
+
+    def __init__(
+        self,
+        *choices: Sequence[Any],
+        name: str | None = None,
+        dict_class: type[dict[Any, Any]] = dict,
+        mutable: bool = True,
+    ) -> None:
 
         # Init the list as empty. Entries will be formatted for django and added in
         # ``add_choices``.
-        super(Choices, self).__init__()
+        super().__init__()
 
         # Class to use for dicts.
-        self.dict_class = kwargs.get('dict_class', dict)
+        self.dict_class = dict_class
 
         # List of ``ChoiceEntry``, one for each choice in this instance.
         self.entries = []
@@ -213,17 +253,47 @@ class Choices(list):
         # Dicts to access ``ChoiceEntry`` instances by constant, value or display value.
         self.constants = self.dict_class()
         self.values = self.dict_class()
-        self.displays = self.dict_class()
+        self._displays = self.dict_class()
+
+        # Lazy displays (``gettext_lazy``) need a ``displays`` dict for each language.
+        self._has_lazy_displays = False
+        self._displays_by_language = {}
 
         # For now this instance is mutable: we need to add the given choices.
         self._mutable = True
-        self.add_choices(*choices, name=kwargs.get('name', None))
+        self.add_choices(*choices, name=name)
 
         # Now we can set ``_mutable`` to its correct value.
-        self._mutable = kwargs.get('mutable', True)
+        self._mutable = mutable
 
     @property
-    def choices(self):
+    def displays(self) -> dict[Any, ChoiceEntry]:
+        """Dict to access the ``ChoiceEntry`` instances by their display value.
+
+        The hash of a lazy display (``gettext_lazy``) is the hash of its translation in the
+        active language. A dict cannot find a key whose hash changed since its insertion, so if
+        at least one display is lazy, this dict is built for each language, when needed.
+
+        Example
+        -------
+
+        >>> MY_CHOICES = Choices(('FOO', 1, 'foo'), ('BAR', 2, 'bar'))
+        >>> MY_CHOICES.displays['bar']
+        ('BAR', 2, 'bar')
+
+        """
+        if not self._has_lazy_displays:
+            return self._displays
+
+        language = get_language()
+        displays = self._displays_by_language.get(language)
+        if displays is None:
+            displays = self.dict_class((entry.display, entry) for entry in self.entries)
+            self._displays_by_language[language] = displays
+        return displays
+
+    @property
+    def choices(self) -> tuple[tuple[Any, Any], ...]:
         """Property that returns a tuple formatted as expected by Django.
 
         Example
@@ -236,7 +306,7 @@ class Choices(list):
         """
         return tuple(self)
 
-    def _convert_choices(self, choices):
+    def _convert_choices(self, choices: Sequence[Sequence[Any]]) -> list[str]:
         """Validate each choices
 
         Parameters
@@ -251,8 +321,15 @@ class Choices(list):
 
         """
 
-        # Check that each new constant is unique.
         constants = [c[0] for c in choices]
+
+        # Check that each new constant can be used as an attribute.
+        invalid_constants = [c for c in constants if not _is_valid_attribute_name(c)]
+        if invalid_constants:
+            raise ValueError("Constants must be valid Python identifiers, and not keywords, to "
+                             "be used as attributes. Invalid constants: %s." % invalid_constants)
+
+        # Check that each new constant is unique.
         constants_doubles = [c for c in constants if constants.count(c) > 1]
         if constants_doubles:
             raise ValueError("You cannot declare two constants with the same constant name. "
@@ -265,10 +342,10 @@ class Choices(list):
                              "Existing constants: %s." % list(bad_constants))
 
         # Check that none of the constant is an existing attributes
-        bad_constants = [c for c in constants if hasattr(self, c)]
-        if bad_constants:
+        bad_attributes = [c for c in constants if hasattr(self, c)]
+        if bad_attributes:
             raise ValueError("You cannot add constants that already exists as attributes. "
-                             "Existing attributes: %s." % list(bad_constants))
+                             "Existing attributes: %s." % bad_attributes)
 
         # Check that each new value is unique.
         values = [c[1] for c in choices]
@@ -307,11 +384,16 @@ class Choices(list):
             # Fill dicts to access the ``ChoiceEntry`` instance by its constant, value or display..
             self.constants[choice_entry.constant] = choice_entry
             self.values[choice_entry.value] = choice_entry
-            self.displays[choice_entry.display] = choice_entry
+            self._displays[choice_entry.display] = choice_entry
+            if isinstance(choice_entry.display, Promise):
+                self._has_lazy_displays = True
+
+        # The ``displays`` dicts built for each language miss the new choices.
+        self._displays_by_language.clear()
 
         return constants
 
-    def add_choices(self, *choices, **kwargs):
+    def add_choices(self, *choices: Sequence[Any], name: str | None = None) -> None:
         """Add some choices to the current ``Choices`` instance.
 
         The given choices will be added to the existing choices.
@@ -322,8 +404,8 @@ class Choices(list):
 
         Parameters
         ----------
-        *choices : list of tuples
-            It's the list of tuples to add to the ``Choices`` instance, each tuple having three
+        *choices : tuple
+            The tuples to add to the ``Choices`` instance, each tuple having three
             entries: the constant name, the value, the display name.
 
             A dict could be added as a 4th entry in the tuple to allow setting arbitrary
@@ -331,10 +413,9 @@ class Choices(list):
 
             If the first entry of ``*choices`` is a string, then it will be used as a name for a
             new subset that will contain all the given choices.
-        **kwargs : dict
-            name : string
-                Instead of using the first entry of the ``*choices`` to pass a name of a subset to
-                create, you can pass it via the ``name`` named argument.
+        name : string, optional
+            Instead of using the first entry of the ``*choices`` to pass a name of a subset to
+            create, you can pass it via the ``name`` named argument.
 
         Example
         -------
@@ -362,6 +443,7 @@ class Choices(list):
         ValueError
 
             * if the subset name is defined as first argument and as named argument.
+            * if a constant or the subset name is not a valid Python identifier, or is a keyword.
             * if some constants have the same name or the same value.
             * if at least one constant or value already exists in the instance.
 
@@ -374,16 +456,21 @@ class Choices(list):
 
         # Check for an optional subset name as the first argument (so the first entry of *choices).
         subset_name = None
-        if choices and isinstance(choices[0], six.string_types) and choices[0] != _NO_SUBSET_NAME_:
+        if choices and isinstance(choices[0], str) and choices[0] != _NO_SUBSET_NAME_:
             subset_name = choices[0]
             choices = choices[1:]
 
         # Check for an optional subset name in the named arguments.
-        if kwargs.get('name', None):
+        if name:
             if subset_name:
                 raise ValueError("The name of the subset cannot be defined as the first "
                                  "argument and also as a named argument")
-            subset_name = kwargs['name']
+            subset_name = name
+
+        # Check the subset name before adding the choices, to not add them if it's invalid.
+        if subset_name and not _is_valid_attribute_name(subset_name):
+            raise ValueError("Cannot use '%s' as a subset name. It must be a valid Python "
+                             "identifier, and not a keyword." % subset_name)
 
         constants = self._convert_choices(choices)
 
@@ -391,7 +478,7 @@ class Choices(list):
         if subset_name:
             self.add_subset(subset_name, constants)
 
-    def extract_subset(self, *constants):
+    def extract_subset(self: _ChoicesT, *constants: str) -> _ChoicesT:
         """Create a subset of entries
 
         This subset is a new ``Choices`` instance, with only the wanted constants from the
@@ -425,10 +512,10 @@ class Choices(list):
         2
         >>> subset.for_constant('DRAFT') is STATES.for_constant('DRAFT')
         True
-        >>> subset.ONLINE
+        >>> subset.ONLINE  # doctest: +ELLIPSIS
         Traceback (most recent call last):
         ...
-        AttributeError: 'Choices' object has no attribute 'ONLINE'
+        AttributeError: 'Choices' object has no attribute 'ONLINE'...
 
 
         Raises
@@ -453,15 +540,13 @@ class Choices(list):
         # subset.
         subset = self.__class__(
             *choice_entries,
-            **{
-                'dict_class': self.dict_class,
-                'mutable': False,
-            }
+            dict_class=self.dict_class,
+            mutable=False,
         )
 
         return subset
 
-    def add_subset(self, name, constants):
+    def add_subset(self, name: str, constants: Iterable[str]) -> None:
         """Add a subset of entries under a defined name.
 
         This allow to defined a "sub choice" if a django field need to not have the whole
@@ -503,20 +588,26 @@ class Choices(list):
         2
         >>> STATES.NOT_ONLINE.for_constant('DRAFT') is STATES.for_constant('DRAFT')
         True
-        >>> STATES.NOT_ONLINE.ONLINE
+        >>> STATES.NOT_ONLINE.ONLINE  # doctest: +ELLIPSIS
         Traceback (most recent call last):
         ...
-        AttributeError: 'Choices' object has no attribute 'ONLINE'
+        AttributeError: 'Choices' object has no attribute 'ONLINE'...
 
 
         Raises
         ------
         ValueError
 
+            * If ``name`` is not a valid Python identifier, or is a keyword.
             * If ``name`` is already an attribute of the ``Choices`` instance.
             * If a constant is not defined as a constant in the ``Choices`` instance.
 
         """
+
+        # Ensure that the name can be used as an attribute.
+        if not _is_valid_attribute_name(name):
+            raise ValueError("Cannot use '%s' as a subset name. It must be a valid Python "
+                             "identifier, and not a keyword." % name)
 
         # Ensure that the name is not already used as an attribute.
         if hasattr(self, name):
@@ -529,7 +620,7 @@ class Choices(list):
         setattr(self, name, subset)
         self.subsets.append(name)
 
-    def for_constant(self, constant):
+    def for_constant(self, constant: str) -> ChoiceEntry:
         """Returns the ``ChoiceEntry`` for the given constant.
 
         Parameters
@@ -564,7 +655,7 @@ class Choices(list):
 
         return self.constants[constant]
 
-    def for_value(self, value):
+    def for_value(self, value: Any) -> ChoiceEntry:
         """Returns the ``ChoiceEntry`` for the given value.
 
         Parameters
@@ -599,7 +690,7 @@ class Choices(list):
 
         return self.values[value]
 
-    def for_display(self, display):
+    def for_display(self, display: Any) -> ChoiceEntry:
         """Returns the ``ChoiceEntry`` for the given display name.
 
         Parameters
@@ -634,7 +725,7 @@ class Choices(list):
 
         return self.displays[display]
 
-    def has_constant(self, constant):
+    def has_constant(self, constant: str) -> bool:
         """Check if the current ``Choices`` object has the given constant.
 
         Parameters
@@ -660,7 +751,7 @@ class Choices(list):
 
         return constant in self.constants
 
-    def has_value(self, value):
+    def has_value(self, value: Any) -> bool:
         """Check if the current ``Choices`` object has the given value.
 
         Parameters
@@ -686,7 +777,7 @@ class Choices(list):
 
         return value in self.values
 
-    def has_display(self, display):
+    def has_display(self, display: Any) -> bool:
         """Check if the current ``Choices`` object has the given display name.
 
         Parameters
@@ -712,7 +803,7 @@ class Choices(list):
 
         return display in self.displays
 
-    def __contains__(self, item):
+    def __contains__(self, item: Any) -> bool:
         """Check if the current ``Choices`` object has the given value.
 
         Example
@@ -728,7 +819,13 @@ class Choices(list):
 
         return self.has_value(item)
 
-    def __getitem__(self, key):
+    @overload  # type: ignore[override]
+    def __getitem__(self, key: int) -> tuple[Any, Any]: ...
+
+    @overload
+    def __getitem__(self, key: str) -> Any: ...
+
+    def __getitem__(self, key: int | str) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
         """Return the attribute having the given name for the current instance
 
         It allows for example to retrieve constant by keys instead of by attributes (as constants
@@ -747,14 +844,14 @@ class Choices(list):
 
         # If the key is an int, call ``super`` to access the list[key] item
         if isinstance(key, int):
-            return super(Choices, self).__getitem__(key)
+            return super().__getitem__(key)
 
         if not hasattr(self, key):
             raise KeyError("Attribute '%s' not found." % key)
 
         return getattr(self, key)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """String representation of this ``Choices`` instance.
 
         Notes
@@ -774,7 +871,7 @@ class Choices(list):
 
         return '%s' % self.entries
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         """Override to allow comparison with a tuple of choices, not only a list.
 
         It also allow to compare with default django choices, ie (value, display name), or
@@ -796,19 +893,20 @@ class Choices(list):
         """
 
         # Convert to list if it's a tuple.
+        compared: Any = other
         if isinstance(other, tuple):
-            other = list(other)
+            compared = list(compared)
 
         # Compare to the list of entries if the first element seems to have a constant
         # name as first entry.
-        if other and len(other[0]) == 3:
-            return self.entries == other
+        if compared and len(compared[0]) == 3:
+            return bool(self.entries == compared)
 
-        return super(Choices, self).__eq__(other)
+        return super().__eq__(compared)
 
     # TODO: implement __iadd__ and __add__
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[Any, ...]:
         """Reducer to make the auto-created classes picklable.
 
         Returns
@@ -829,7 +927,8 @@ class Choices(list):
                 # The list of choices
                 [
                     (
-                        entry.constant.original_value,
+                        # ``constant`` is typed as ``str`` for users, but it's a ``ChoiceAttributeMixin``.
+                        cast(ChoiceAttributeMixin, entry.constant).original_value,
                         entry.value.original_value,
                         entry.display.original_value,
                         entry.attributes,
@@ -876,22 +975,23 @@ class OrderedChoices(Choices):
     >>> ALIGNMENTS.dict_class
     <class 'collections.OrderedDict'>
 
-    >>> ALIGNMENTS.constants
-    OrderedDict([('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.values
-    OrderedDict([(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))])
-    >>> ALIGNMENTS.displays
-    OrderedDict([('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))])
+    >>> list(ALIGNMENTS.constants.items())
+    [('BAD', ('BAD', 10, 'bad')), ('NEUTRAL', ('NEUTRAL', 20, 'neutral')), ('CHAOTIC_GOOD', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('GOOD', ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.values.items())
+    [(10, ('BAD', 10, 'bad')), (20, ('NEUTRAL', 20, 'neutral')), (30, ('CHAOTIC_GOOD', 30, 'chaotic good')), (40, ('GOOD', 40, 'good'))]
+    >>> list(ALIGNMENTS.displays.items())
+    [('bad', ('BAD', 10, 'bad')), ('neutral', ('NEUTRAL', 20, 'neutral')), ('chaotic good', ('CHAOTIC_GOOD', 30, 'chaotic good')), ('good', ('GOOD', 40, 'good'))]
 
     """
 
-    def __init__(self, *choices, **kwargs):
-
-        # Class to use for dicts
-        if 'dict_class' not in kwargs:
-            kwargs['dict_class'] = OrderedDict
-
-        super(OrderedChoices, self).__init__(*choices, **kwargs)
+    def __init__(
+        self,
+        *choices: Sequence[Any],
+        name: str | None = None,
+        dict_class: type[dict[Any, Any]] = OrderedDict,
+        mutable: bool = True,
+    ) -> None:
+        super().__init__(*choices, name=name, dict_class=dict_class, mutable=mutable)
 
 
 class AutoDisplayChoices(OrderedChoices):
@@ -921,16 +1021,23 @@ class AutoDisplayChoices(OrderedChoices):
 
     """
 
-    display_transform = staticmethod(lambda const: const.lower().replace('_', ' ').capitalize())
+    display_transform: Callable[[str], Any] = staticmethod(_default_display_transform)
 
-    def __init__(self, *choices, **kwargs):
-        self.display_transform = kwargs.pop('display_transform', None) or self.display_transform
-        super(AutoDisplayChoices, self).__init__(*choices, **kwargs)
+    def __init__(
+        self,
+        *choices: Sequence[Any],
+        display_transform: Callable[[str], Any] | None = None,
+        name: str | None = None,
+        dict_class: type[dict[Any, Any]] = OrderedDict,
+        mutable: bool = True,
+    ) -> None:
+        self.display_transform = display_transform or self.display_transform
+        super().__init__(*choices, name=name, dict_class=dict_class, mutable=mutable)
 
-    def _convert_choices(self, choices):
+    def _convert_choices(self, choices: Sequence[Sequence[Any]]) -> list[str]:
         """Auto create display values then call super method"""
 
-        final_choices = []
+        final_choices: list[Sequence[Any]] = []
         for choice in choices:
 
             if isinstance(choice, ChoiceEntry):
@@ -943,7 +1050,7 @@ class AutoDisplayChoices(OrderedChoices):
 
             assert 2 <= length <= 4, 'Invalid number of entries in %s' % (original_choice,)
 
-            final_choice = []
+            final_choice: list[Any] = []
 
             # do we have attributes?
             if length > 2 and isinstance(choice[-1], Mapping):
@@ -969,7 +1076,7 @@ class AutoDisplayChoices(OrderedChoices):
 
             final_choices.append(final_choice)
 
-        return super(AutoDisplayChoices, self)._convert_choices(final_choices)
+        return super()._convert_choices(final_choices)
 
 
 class AutoChoices(AutoDisplayChoices):
@@ -1010,20 +1117,34 @@ class AutoChoices(AutoDisplayChoices):
 
     """
 
-    value_transform = staticmethod(lambda const: const.lower())
+    value_transform: Callable[[str], Any] = staticmethod(_default_value_transform)
 
-    def __init__(self, *choices, **kwargs):
-        self.value_transform = kwargs.pop('value_transform', None) or self.value_transform
-        super(AutoChoices, self).__init__(*choices, **kwargs)
+    def __init__(
+        self,
+        *choices: Sequence[Any],
+        value_transform: Callable[[str], Any] | None = None,
+        display_transform: Callable[[str], Any] | None = None,
+        name: str | None = None,
+        dict_class: type[dict[Any, Any]] = OrderedDict,
+        mutable: bool = True,
+    ) -> None:
+        self.value_transform = value_transform or self.value_transform
+        super().__init__(
+            *choices,
+            display_transform=display_transform,
+            name=name,
+            dict_class=dict_class,
+            mutable=mutable,
+        )
 
-    def add_choices(self, *choices, **kwargs):
+    def add_choices(self, *choices: Sequence[Any], name: str | None = None) -> None:
         """Disallow super method to thing the first argument is a subset name"""
-        return super(AutoChoices, self).add_choices(_NO_SUBSET_NAME_, *choices, **kwargs)
+        return super().add_choices(_NO_SUBSET_NAME_, *choices, name=name)
 
-    def _convert_choices(self, choices):
+    def _convert_choices(self, choices: Sequence[Sequence[Any]]) -> list[str]:
         """Auto create db values then call super method"""
 
-        final_choices = []
+        final_choices: list[Sequence[Any]] = []
         for choice in choices:
 
             if isinstance(choice, ChoiceEntry):
@@ -1031,7 +1152,7 @@ class AutoChoices(AutoDisplayChoices):
                 continue
 
             original_choice = choice
-            if isinstance(choice, six.string_types):
+            if isinstance(choice, str):
                 if choice == _NO_SUBSET_NAME_:
                     continue
                 choice = [choice, ]
@@ -1042,7 +1163,7 @@ class AutoChoices(AutoDisplayChoices):
 
             assert 1 <= length <= 4, 'Invalid number of entries in %s' % (original_choice,)
 
-            final_choice = []
+            final_choice: list[Any] = []
 
             # do we have attributes?
             if length > 1 and isinstance(choice[-1], Mapping):
@@ -1072,10 +1193,15 @@ class AutoChoices(AutoDisplayChoices):
 
             final_choices.append(final_choice)
 
-        return super(AutoChoices, self)._convert_choices(final_choices)
+        return super()._convert_choices(final_choices)
 
 
-def create_choice(klass, choices, subsets, kwargs):
+def create_choice(
+    klass: type[_ChoicesT],
+    choices: Sequence[Sequence[Any]],
+    subsets: Sequence[tuple[str, Sequence[str]]],
+    kwargs: dict[str, Any],
+) -> _ChoicesT:
     """Create an instance of a ``Choices`` object.
 
     Parameters

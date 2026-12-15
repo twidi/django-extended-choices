@@ -11,14 +11,8 @@ The documentation format in this file is numpydoc_.
 
 """
 
-from __future__ import unicode_literals
-
 from copy import copy, deepcopy
-
-try:
-    import cPickle as pickle
-except ImportError:
-    import pickle
+import pickle
 
 from collections import OrderedDict
 import unittest
@@ -32,7 +26,8 @@ settings.configure(DATABASE_ENGINE='sqlite3')
 
 from django.core.exceptions import ValidationError
 from django.utils.functional import Promise
-from django.utils.translation import ugettext_lazy
+from django.utils import translation
+from django.utils.translation import gettext_lazy
 
 from .choices import Choices, OrderedChoices, AutoDisplayChoices, AutoChoices
 from .fields import NamedExtendedChoiceFormField
@@ -132,9 +127,8 @@ class ChoicesTestCase(BaseTestCase):
 
         self.assertEqual(field.choices, self.MY_CHOICES)
 
-        # No errors in ``_check_choices_``, Django 1.7+
-        if django.VERSION >= (1, 7):
-            self.assertEqual(field._check_choices(), [])
+        # No errors in ``_check_choices_``
+        self.assertEqual(field._check_choices(), [])
 
         # Test validation
         field.validate(1, None)
@@ -142,9 +136,8 @@ class ChoicesTestCase(BaseTestCase):
         with self.assertRaises(ValidationError) as raise_context:
             field.validate(4, None)
 
-        # Check exception code, only in Django 1.6+
-        if django.VERSION >= (1, 6):
-            self.assertEqual(raise_context.exception.code, 'invalid_choice')
+        # Check exception code
+        self.assertEqual(raise_context.exception.code, 'invalid_choice')
 
     def test_constants_attributes_should_return_values(self):
         """Test that each constant is an attribute returning the value."""
@@ -467,6 +460,36 @@ class ChoicesTestCase(BaseTestCase):
                 ('add_choices', 123, 'Existing attribute'),
             )
 
+    def test_constants_should_be_valid_attribute_names(self):
+        """Test that constants that cannot be used as attributes are refused (issue #52)."""
+
+        for constant in ('1FOUR', 'FOUR-4', 'FOUR 4', '', 'class', 'None', 4):
+            with self.subTest(constant=constant):
+                with self.assertRaises(ValueError) as raise_context:
+                    self.MY_CHOICES.add_choices(
+                        ('FOUR', 4, 'And four to go'),
+                        (constant, 5, 'Invalid constant'),
+                    )
+                self.assertIn('Invalid constants', str(raise_context.exception))
+                with self.assertRaises(ValueError):
+                    Choices((constant, 5, 'Invalid constant'))
+
+        # Nothing was added.
+        self.assertFalse(self.MY_CHOICES.has_constant('FOUR'))
+        self.assertEqual(len(self.MY_CHOICES), 3)
+
+        # Valid identifiers are accepted, including soft keywords and non-ASCII letters.
+        choices = Choices(('match', 1, 'one'), ('_TWO', 2, 'two'), ('ÉTÉ', 3, 'three'))
+        self.assertEqual(choices.match, 1)
+        self.assertEqual(choices._TWO, 2)
+        self.assertEqual(choices.ÉTÉ, 3)
+
+        # Same for the ``Auto*Choices`` classes.
+        with self.assertRaises(ValueError):
+            AutoDisplayChoices(('1FOUR', 4))
+        with self.assertRaises(ValueError):
+            AutoChoices('1FOUR')
+
     def test_validating_subset(self):
         """Test that new subset is valid."""
 
@@ -480,6 +503,27 @@ class ChoicesTestCase(BaseTestCase):
         # Using an undefined constant
         with self.assertRaises(ValueError):
             self.MY_CHOICES.add_subset("EVEN", ("TWO", "FOUR"))
+
+    def test_subset_names_should_be_valid_attribute_names(self):
+        """Test that subset names that cannot be used as attributes are refused (issue #52)."""
+
+        for name in ('1ODD', 'ODD-1', 'ODD 1', 'class'):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    self.MY_CHOICES.add_subset(name, ("ONE", "THREE"))
+
+                # The choices are not added if the subset name is invalid.
+                with self.assertRaises(ValueError):
+                    self.MY_CHOICES.add_choices(name, ('FOUR', 4, 'And four to go'))
+                with self.assertRaises(ValueError):
+                    self.MY_CHOICES.add_choices(('FOUR', 4, 'And four to go'), name=name)
+                self.assertFalse(self.MY_CHOICES.has_constant('FOUR'))
+
+                with self.assertRaises(ValueError):
+                    Choices(('FOUR', 4, 'And four to go'), name=name)
+
+        # Only the subset created in ``init_choices``.
+        self.assertEqual(self.MY_CHOICES.subsets, ['ODD'])
 
     def test_for_methods(self):
         """Test the ``for_constant``, ``for_value`` and ``for_display`` methods."""
@@ -554,25 +598,81 @@ class ChoicesTestCase(BaseTestCase):
             self.MY_CHOICES.__getitem__(3)
 
     def test_it_should_work_with_django_promises(self):
-        """Test that it works with django promises, like ``ugettext_lazy``."""
+        """Test that it works with django promises, like ``gettext_lazy``."""
 
-        # Init django, only needed starting from django 1.7
-        if django.VERSION >= (1, 7):
-            django.setup()
+        # Init django
+        django.setup()
 
         choices = Choices(
-            ('ONE', 1, ugettext_lazy('one')),
-            ('TWO', 2, ugettext_lazy('two')),
+            ('ONE', 1, gettext_lazy('one')),
+            ('TWO', 2, gettext_lazy('two')),
         )
 
         # Key in ``displays`` dict should be promises
         self.assertIsInstance(list(choices.displays.keys())[0], Promise)
 
         # And that they can be retrieved
-        self.assertTrue(choices.has_display(ugettext_lazy('one')))
-        self.assertEqual(choices.displays[ugettext_lazy('two')].value, 2)
+        self.assertTrue(choices.has_display(gettext_lazy('one')))
+        self.assertEqual(choices.displays[gettext_lazy('two')].value, 2)
 
         return
+
+    def test_lazy_displays_should_work_after_a_language_change(self):
+        """Test the access by lazy displays in another language (issue #45).
+
+        Django translates "Yes" and "No" in French: "Oui" and "Non".
+        """
+
+        django.setup()
+
+        for dict_class in (dict, OrderedDict):
+            with self.subTest(dict_class=dict_class):
+
+                with translation.override('en'):
+                    choices = Choices(
+                        ('YES', 1, gettext_lazy('Yes')),
+                        ('NO', 2, gettext_lazy('No')),
+                        dict_class=dict_class,
+                    )
+                    self.assertTrue(choices.has_display('Yes'))
+
+                with translation.override('fr'):
+                    self.assertEqual(str(choices.YES.display), 'Oui')
+
+                    # Access with a lazy display, or with its translation.
+                    self.assertTrue(choices.has_display(gettext_lazy('Yes')))
+                    self.assertTrue(choices.has_display('Oui'))
+                    self.assertFalse(choices.has_display('Yes'))
+                    self.assertEqual(choices.for_display(gettext_lazy('Yes')).value, 1)
+                    self.assertEqual(choices.for_display('Non').value, 2)
+                    self.assertEqual(choices.displays['Oui'].value, 1)
+
+                    # The dict can be iterated (it failed with ``OrderedDict``).
+                    self.assertEqual(
+                        [(str(display), entry.value) for display, entry in choices.displays.items()],
+                        [('Oui', 1), ('Non', 2)],
+                    )
+                    self.assertIn('Oui', repr(choices.displays))
+
+                    # Choices added after a first access are found.
+                    choices.add_choices(('OTHER', 3, gettext_lazy('Other')))
+                    self.assertEqual(choices.for_display('Other').value, 3)
+
+                    # Same for a subset.
+                    subset = choices.extract_subset('NO', 'OTHER')
+                    self.assertEqual(subset.for_display('Non').value, 2)
+
+                # Back to the first language.
+                with translation.override('en'):
+                    self.assertEqual(choices.for_display('Yes').value, 1)
+                    self.assertFalse(choices.has_display('Oui'))
+                    self.assertEqual(len(choices.displays), 3)
+                    self.assertEqual(subset.for_display('No').value, 2)
+
+    def test_displays_should_be_the_same_dict_without_lazy_displays(self):
+        """Test that the ``displays`` dict is built only once without lazy displays."""
+
+        self.assertIs(self.MY_CHOICES.displays, self.MY_CHOICES.displays)
 
     def test_pickle_choice_attribute(self):
         """Test that a choice attribute could be pickled and unpickled."""
@@ -639,13 +739,13 @@ class ChoicesTestCase(BaseTestCase):
         self.assertEqual(unpickled_choices.ODD, OTHER_CHOICES.ODD)
         self.assertEqual(unpickled_choices.EVEN, OTHER_CHOICES.EVEN)
 
-    def test_django_ugettext_lazy(self):
-        """Test that a choices object using ugettext_lazy could be pickled and copied."""
+    def test_django_gettext_lazy(self):
+        """Test that a choices object using gettext_lazy could be pickled and copied."""
 
         lazy_choices = Choices(
-            ('ONE', 1, ugettext_lazy('One for the money')),
-            ('TWO', 2, ugettext_lazy('Two for the show')),
-            ('THREE', 3, ugettext_lazy('Three to get ready')),
+            ('ONE', 1, gettext_lazy('One for the money')),
+            ('TWO', 2, gettext_lazy('Two for the show')),
+            ('THREE', 3, gettext_lazy('Three to get ready')),
         )
 
         # try to pickel it, it should not raise
@@ -665,15 +765,16 @@ class ChoicesTestCase(BaseTestCase):
     def test_bool(self):
         """Test that having 0 or "" return `False` in a boolean context"""
 
+        # A constant cannot be empty: it must be usable as an attribute.
         bool_choices = Choices(
-            ('', 0, ''),
+            ('EMPTY', 0, ''),
             ('FOO', 1, 'bar'),
         )
 
         first = bool_choices.for_value(0)
         second = bool_choices.for_value(1)
 
-        self.assertFalse(first.constant)
+        self.assertTrue(first.constant)
         self.assertFalse(first.value)
         self.assertFalse(first.display)
 
@@ -825,18 +926,17 @@ class ChoiceAttributeMixinTestCase(BaseTestCase):
         self.assertEqual(attr.display, self.choice_entry.display)
 
     def test_it_should_work_with_django_promises(self):
-        """Test that it works with django promises, like ``ugettext_lazy``."""
+        """Test that it works with django promises, like ``gettext_lazy``."""
 
-        # Init django, only needed starting from django 1.7
-        if django.VERSION >= (1, 7):
-            django.setup()
+        # Init django
+        django.setup()
 
-        value = ugettext_lazy('foo')
+        value = gettext_lazy('foo')
         klass = ChoiceAttributeMixin.get_class_for_value(value)
         attr = klass(value, self.choice_entry)
 
         self.assertIsInstance(attr, Promise)
-        self.assertEqual(attr, ugettext_lazy('foo'))
+        self.assertEqual(attr, gettext_lazy('foo'))
 
 
 class ChoiceEntryTestCase(BaseTestCase):
@@ -917,20 +1017,19 @@ class ChoiceEntryTestCase(BaseTestCase):
             ChoiceEntry(('FOO', 1, 'foo', {'bar': 1, 'baz': 2}, 'QUZ', 'QUX'))
 
     def test_it_should_work_with_django_promises(self):
-        """Test that ``ChoiceEntry`` class works with django promises, like ``ugettext_lazy``."""
+        """Test that ``ChoiceEntry`` class works with django promises, like ``gettext_lazy``."""
 
-        # Init django, only needed starting from django 1.7
-        if django.VERSION >= (1, 7):
-            django.setup()
+        # Init django
+        django.setup()
 
-        choice_entry = ChoiceEntry(('FOO', 1, ugettext_lazy('foo')))
+        choice_entry = ChoiceEntry(('FOO', 1, gettext_lazy('foo')))
 
         self.assertIsInstance(choice_entry.display, Promise)
-        self.assertEqual(choice_entry.display, ugettext_lazy('foo'))
+        self.assertEqual(choice_entry.display, gettext_lazy('foo'))
 
         self.assertEqual(choice_entry.display.constant, 'FOO')
         self.assertEqual(choice_entry.display.value, 1)
-        self.assertEqual(choice_entry.display.display, ugettext_lazy('foo'))
+        self.assertEqual(choice_entry.display.display, gettext_lazy('foo'))
 
     def test_it_should_raise_with_none_value(self):
         """Test that it's clear that we don't support None values."""
@@ -1139,6 +1238,9 @@ class AutoChoicesTestCase(BaseTestCase):
 
         MY_CHOICES.add_subset('ALL', ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'])
         self.assertEqual(MY_CHOICES.ALL.constants, MY_CHOICES.constants)
+
+
+from .tests_declarative import *  # noqa: E402,F401,F403
 
 
 if __name__ == "__main__":

@@ -1,6 +1,19 @@
 Changelog
 =========
 
+Release *v2.0.0* - ``2026-12-15``
+---------------------------------
+* add a class syntax to declare choices: ``ChoicesClass``, ``Choice`` and ``Subset`` (#31)
+* add type hints (PEP 561), checked with mypy and pyright
+* ``NamedExtendedChoiceFormField`` accepts a choices class
+* support Django 5.2, 6.0 and 6.1, with Python 3.10 to 3.15
+* remove support for Python 2, Python < 3.10 and Django < 5.2 (use ``1.3.3`` for them)
+* remove the dependency on ``six``, and declare the dependency on ``Django``
+* raise ``TypeError`` for an unknown keyword argument of ``Choices`` (it was ignored)
+* raise ``ValueError`` for a constant or a subset name that is not a valid Python identifier (#52)
+* fix lazy translated displays on Django 5.0+, and after a change of language (#45)
+* tested on GitHub Actions instead of Travis CI
+
 Release *v1.3.3* - ``2019-04-16``
 ---------------------------------
 * official support for Django 2.2
