@@ -3,6 +3,9 @@ Changelog
 
 Unreleased
 ----------
+* new class syntax to declare choices: ``ChoicesClass``, ``Choice`` and ``Subset`` (issue #31).
+  Values are typed for type checkers. ``NamedExtendedChoiceFormField`` accepts a choices class.
+  ``from extended_choices import *`` now also exports ``ChoicesClass``, ``Choice`` and ``Subset``
 * support only the versions of Django that are officially supported by Django: 5.2, 6.0 and 6.1,
   with Python 3.10 to 3.15
 * drop support for Python 2, Python < 3.10, and Django < 5.2 (use ``1.3.3`` for them)
